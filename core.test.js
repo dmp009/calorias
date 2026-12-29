@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays } from './core.js';
 import { FOODS } from './foods.js';
 
 test('números y fechas', () => {
@@ -34,6 +34,7 @@ test('tendencia y consejo', () => {
   const weights = Array.from({ length: 14 }, (_, i) => ({ date: day(i), kg: i < 7 ? 80 : 79.2 }));
   const t = trend(weights, day(13));
   assert.ok(Math.abs(t.pctPerWeek + 1) < 1e-9); assert.ok(Math.abs(t.avg - 79.2) < 1e-9);
+  assert.ok(Math.abs(t.kgPerWeek + 0.8) < 1e-9);
   assert.equal(trend(weights.slice(0, 9), day(13)), null);   // 2 en la última semana
   assert.equal(trend(weights.slice(5), day(13)), null);      // 2 en la anterior
   assert.equal(advice({ pctPerWeek: -0.1 }, 21), -100);
@@ -154,6 +155,25 @@ test('aviso de leche', () => {
     entries: [], meals: [], weights: [] };
   for (const [v, ok] of [[true, true], [false, true], ['no', false]]) {
     assert.equal(validState({ ...s, profile: { ...s.profile, milkWarning: v } }), ok);
+  }
+});
+
+test('predicción del peso meta', () => {
+  const today = '2026-12-29';
+  const base = { kg: 80, goalKg: 74, trend: null, deficit: 400, today };
+  assert.deepEqual(forecast(base), { date: addDays(today, 116), source: 'plan' });
+  assert.deepEqual(forecast({ ...base, trend: { kgPerWeek: -0.5 } }), { date: addDays(today, 84), source: 'real' });
+  for (const kgPerWeek of [0, 0.3, -0.01]) assert.equal(forecast({ ...base, trend: { kgPerWeek } }), null);
+  assert.equal(forecast({ ...base, deficit: 0 }), null);
+  assert.equal(forecast({ ...base, deficit: -100 }), null);
+  assert.equal(forecast({ ...base, goalKg: undefined }), null);
+  assert.deepEqual(forecast({ ...base, kg: 74 }), { reached: true });
+  assert.deepEqual(forecast({ ...base, kg: 70, trend: { kgPerWeek: 0.5 } }), { reached: true });
+  assert.equal(forecast({ ...base, goalKg: 40, deficit: 300 }), null);   // más de 2 años
+  const s = { version: 1, profile: { sex: 'h', birthYear: 1996, heightCm: 175, activity: 1.375, deficit: 400, adjust: 0 },
+    entries: [], meals: [], weights: [] };
+  for (const [v, ok] of [[70, true], [0, false], ['70', false], [null, false], [Infinity, false]]) {
+    assert.equal(validState({ ...s, profile: { ...s.profile, goalKg: v } }), ok, String(v));
   }
 });
 

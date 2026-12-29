@@ -56,7 +56,17 @@ export function trend(weights, today) {
     return w.length < 3 ? null : w.reduce((s, x) => s + x.kg, 0) / w.length;
   };
   const avg = mean(-6, 0), prev = mean(-13, -7);
-  return avg === null || prev === null ? null : { avg, pctPerWeek: (avg - prev) / prev * 100 };
+  return avg === null || prev === null ? null : { avg, kgPerWeek: avg - prev, pctPerWeek: (avg - prev) / prev * 100 };
+}
+
+// Fecha estimada de llegada al peso meta: con el ritmo real si lo hay; si no, con el déficit.
+export function forecast({ kg, goalKg, trend, deficit, today }) {
+  if (!goalKg) return null;
+  if (kg <= goalKg) return { reached: true };
+  const perWeek = trend ? -trend.kgPerWeek : deficit * 7 / 7700;
+  if (!(perWeek > 0)) return null;
+  const days = Math.ceil((kg - goalKg) / perWeek * 7 - 1e-6);
+  return days > 730 ? null : { date: addDays(today, days), source: trend ? 'real' : 'plan' };
 }
 
 export function advice(t, days) {
@@ -77,7 +87,8 @@ function isProfile(p) {
   return isObj(p) && ['h', 'm'].includes(p.sex) && isNum(p.birthYear) && isNum(p.heightCm) && p.heightCm > 0 &&
     [1.2, 1.375, 1.55, 1.725].includes(p.activity) && [300, 400, 500].includes(p.deficit) &&
     Number.isFinite(p.adjust) && (p.adjustedOn == null || isDate(p.adjustedOn)) &&
-    (p.milkWarning === undefined || typeof p.milkWarning === 'boolean');
+    (p.milkWarning === undefined || typeof p.milkWarning === 'boolean') &&
+    (p.goalKg === undefined || (isNum(p.goalKg) && p.goalKg > 0));
 }
 
 export function validState(x) {

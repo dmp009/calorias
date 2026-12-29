@@ -1,7 +1,7 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
-  pickItem, hasMilk,
+  pickItem, hasMilk, forecast,
 } from './core.js';
 import { FOODS } from './foods.js';
 
@@ -534,6 +534,7 @@ function viewProgress() {
     h('p', { class: 'muted' }, 'Ritmo recomendado al bajar de peso: entre 0,5 y 1 % por semana.')));
 
   const { profile } = state;
+  if (profile.goalKg) view.append(goalCard(profile.goalKg, t, today));
   const change = advice(t, daysBetween(weights[0].date, today) + 1);
   if (!change || (profile.adjustedOn && daysBetween(profile.adjustedOn, today) < 14)) return;
   const now = goal(), next = goal({ ...profile, adjust: profile.adjust + change });
@@ -547,6 +548,19 @@ function viewProgress() {
         toast('Objetivo actualizado.');
       }
     }, { class: 'primary' })));
+}
+
+function goalCard(goalKg, t, today) {
+  const { tdee, kcal } = goal();
+  const f = forecast({ kg: lastWeight(), goalKg, trend: t, deficit: tdee - kcal, today });
+  const meta = `${nf1.format(goalKg)} kg`;
+  const month = d => new Intl.DateTimeFormat('es', { month: 'long', year: 'numeric' }).format(new Date(`${d}T12:00`));
+  return card(h('h2', {}, 'Peso meta'),
+    !f ? h('p', {}, `Con los datos actuales no puedo estimar cuándo llegarías a ${meta}.`)
+      : f.reached ? h('p', {}, `Has llegado a tu peso meta de ${meta}.`)
+        : [h('p', {}, `A este ritmo llegarías a ${meta} hacia ${month(f.date)}.`),
+          h('p', { class: 'muted' }, `Es orientativo. Calculado con ${f.source === 'real' ? 'tu ritmo real de las dos últimas semanas' : 'el déficit que has elegido, porque aún faltan pesos'}.`)]
+  );
 }
 
 /* ---------- Ajustes: perfil y copia ---------- */
@@ -586,6 +600,7 @@ function viewSettings() {
   const deficit = h('select', { value: String(p?.deficit ?? 400) },
     [300, 400, 500].map(d => h('option', { value: String(d) }, `${d} kcal menos al día`)));
   const milk = h('input', { type: 'checkbox', checked: p?.milkWarning !== false });
+  const goalWeight = numberInput(p?.goalKg ? dec(p.goalKg) : '');
 
   view.append(result, card(form(() => {
     const year = new Date().getFullYear();
@@ -594,10 +609,18 @@ function viewSettings() {
     if (!Number.isInteger(by) || by < 1900 || by > year) return toast('Escribe tu año de nacimiento, por ejemplo 1996.');
     if (cm === null || cm < 120 || cm > 230) return toast('La altura debe estar entre 120 y 230 cm.');
     if (w === null || w < 30 || w > 300) return toast('El peso debe estar entre 30 y 300 kg.');
+    // Si no se toca, la meta se conserva tal cual, aunque ya se haya alcanzado.
+    let goalKg = p?.goalKg;
+    if (goalWeight.value !== (p?.goalKg ? dec(p.goalKg) : '')) {
+      goalKg = goalWeight.value.trim() ? parseNum(goalWeight.value) : undefined;
+      if (goalKg !== undefined && (goalKg === null || !(goalKg < w))) return toast('El peso meta debe ser un número menor que tu peso actual.');
+    }
+    if (goalKg !== undefined && goalKg / (cm / 100) ** 2 < 18.5) return toast('Ese peso meta queda por debajo de un IMC de 18,5. Elige uno más alto.');
     const ok = commit(s => {
       s.profile = {
         sex: sex.value, birthYear: by, heightCm: cm, activity: Number(activity.value), deficit: Number(deficit.value),
         adjust: s.profile?.adjust ?? 0, adjustedOn: s.profile?.adjustedOn ?? null, milkWarning: milk.checked,
+        ...(goalKg !== undefined && { goalKg }),
       };
       // Solo se anota un peso si es nuevo, para no inventar registros en la tendencia.
       if (weight.value !== (kg ? dec(kg) : '')) {
@@ -610,7 +633,7 @@ function viewSettings() {
     view.querySelector('h1').after(button('Ir a Hoy', () => show('hoy'), { class: 'primary' }), h('p'));
   },
   field('Sexo (para la fórmula)', sex), field('Año de nacimiento', birth), field('Altura (cm)', height), field('Peso (kg)', weight),
-  field('Actividad', activity), field('Déficit', deficit),
+  field('Actividad', activity), field('Déficit', deficit), field('Peso meta (kg), opcional', goalWeight),
   h('label', { class: 'check' }, milk, h('span', {}, 'Avisar de la leche con lactosa')),
   h('button', { type: 'submit', class: 'primary' }, ready ? 'Guardar cambios' : 'Calcular mi objetivo'))),
   ready ? geminiCard() : '', backupCard(), h('p', { class: 'muted' }, `Versión ${VERSION}`));
