@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem } from './core.js';
 import { FOODS } from './foods.js';
 
 test('números y fechas', () => {
@@ -113,6 +113,33 @@ test('respuesta de Claude', () => {
   for (const bad of ['hola', '[]', ok.replace('200', '0'), ok.replace('260', '"mucho"'), ok.replace('260', '-1'),
     ok.replace('260', '9000'), ok.slice(0, -5), ok.replace(']', ',{"alimento":"Pan"}]')]) assert.throws(() => parseClaude(bad), bad);
   assert.match(CLAUDE_PROMPT, /Responde solo con JSON/);
+});
+
+test('carbohidratos y grasa en todas las entradas', () => {
+  const off = n => fromOFF({ product_name: 'X', nutriments: { 'energy-kcal_100g': 100, ...n } });
+  const full = off({ carbohydrates_100g: '12.5', fat_100g: 0 });
+  assert.equal(full.carbs100, 12.5); assert.equal(full.fat100, 0);
+  for (const n of [{}, { carbohydrates_100g: -1, fat_100g: 101 }, { carbohydrates_100g: '', fat_100g: 'x' }]) {
+    assert.ok(!('carbs100' in off(n)) && !('fat100' in off(n)));
+  }
+  const reply = extra => `[{"alimento":"Arroz","gramos":200,"kcal":260,"proteina":5${extra}}]`;
+  const [item] = parseClaude(reply(',"carbohidratos":56,"grasa":1'));
+  assert.equal(item.carbs100, 28); assert.equal(item.fat100, 0.5);
+  for (const extra of ['', ',"carbohidratos":null,"grasa":null']) {
+    const [old] = parseClaude(reply(extra));
+    assert.ok(!('carbs100' in old) && !('fat100' in old));
+  }
+  for (const extra of [',"carbohidratos":201', ',"grasa":201', ',"grasa":-1', ',"carbohidratos":"3"']) {
+    assert.throws(() => parseClaude(reply(extra)), extra);
+  }
+  const schema = geminiBody('QUJD', GEMINI_MODELS[0]).response_format.schema.properties.alimentos.items;
+  for (const key of ['carbohidratos', 'grasa']) {
+    assert.ok(schema.required.includes(key)); assert.ok(schema.properties[key]); assert.ok(CLAUDE_PROMPT.includes(`"${key}"`));
+  }
+  assert.match(CLAUDE_PROMPT, /leche/);
+  const base = { name: 'A', grams: 1, kcal100: 2, protein100: 3 };
+  assert.deepEqual(pickItem({ ...base, aliases: [], portions: [] }), base);
+  assert.deepEqual(pickItem({ ...base, carbs100: 0, fat100: 4, id: 'z' }), { ...base, carbs100: 0, fat100: 4 });
 });
 
 test('envasado con tres decimales no se lee como miles', () => {

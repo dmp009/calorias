@@ -1,6 +1,7 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
+  pickItem,
 } from './core.js';
 import { FOODS } from './foods.js';
 
@@ -88,8 +89,7 @@ const goal = (profile = state.profile) => target(profile, lastWeight(), new Date
 
 function addEntries(items, meal, message) {
   const date = day();
-  const ok = commit(s => s.entries.push(...items.map(({ name, grams, kcal100, protein100 }) =>
-    ({ id: newId(), date, meal, name, grams, kcal100, protein100 }))));
+  const ok = commit(s => s.entries.push(...items.map(item => ({ id: newId(), date, meal, ...pickItem(item) }))));
   if (ok) toast(message ?? `Añadido a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(date).toLowerCase()}).`);
   return ok;
 }
@@ -158,7 +158,7 @@ function mealGroup(meal, list) {
     saveBox.replaceChildren(form(() => {
       const n = name.value.trim();
       if (!n) return toast('Escribe un nombre para la comida.');
-      const items = list.map(({ name, grams, kcal100, protein100 }) => ({ name, grams, kcal100, protein100 }));
+      const items = list.map(pickItem);
       if (commit(s => s.meals.push({ id: newId(), name: n, items }))) {
         saveBox.replaceChildren();
         toast('Guardada en Comidas.');
@@ -298,17 +298,25 @@ function addSearch(body, meal) {
 
 function addManual(body, meal) {
   const name = h('input', { type: 'text', maxlength: 80 });
-  const grams = numberInput(), kcal = numberInput(), protein = numberInput();
+  const grams = numberInput(), kcal = numberInput(), protein = numberInput(), carbs = numberInput(), fat = numberInput();
   body.append(card(form(() => {
     const n = name.value.trim(), g = parseNum(grams.value), k = parseNum(kcal.value);
     const p = protein.value.trim() ? parseNum(protein.value) : 0;
     if (!n || !(g > 0) || k === null || k < 0 || p === null || p < 0) return toast('Completa nombre, gramos y calorías con números válidos.');
+    const item = { name: n, grams: g, kcal100: k * 100 / g, protein100: p * 100 / g };
+    for (const [key, input] of [['carbs100', carbs], ['fat100', fat]]) {
+      if (!input.value.trim()) continue;
+      const v = parseNum(input.value);
+      if (v === null || v < 0 || v > g) return toast('Revisa carbohidratos y grasa: déjalos vacíos o escribe gramos válidos.');
+      item[key] = v * 100 / g;
+    }
     if (k / g > 9.02 || p > g) return toast('Revisa las cifras: no son posibles para esos gramos.');
-    if (addEntries([{ name: n, grams: g, kcal100: k * 100 / g, protein100: p * 100 / g }], meal.value)) {
-      for (const i of [name, grams, kcal, protein]) i.value = '';
+    if (addEntries([item], meal.value)) {
+      for (const i of [name, grams, kcal, protein, carbs, fat]) i.value = '';
     }
   }, field('Nombre', name), field('Gramos', grams), field('Calorías totales (kcal)', kcal),
-  field('Proteína total en gramos (opcional)', protein), h('button', { type: 'submit', class: 'primary' }, 'Añadir'))));
+  field('Proteína total en gramos (opcional)', protein), field('Carbohidratos totales en gramos (opcional)', carbs),
+  field('Grasa total en gramos (opcional)', fat), h('button', { type: 'submit', class: 'primary' }, 'Añadir'))));
 }
 
 /* ---------- Gemini: la clave solo viaja a Google ---------- */

@@ -123,6 +123,12 @@ export function searchFoods(foods, q) {
     .map(x => x.food);
 }
 
+// Los campos de un alimento que se guardan; carbohidratos y grasa solo si hay dato.
+export const pickItem = ({ name, grams, kcal100, protein100, carbs100, fat100 }) => ({
+  name, grams, kcal100, protein100,
+  ...(carbs100 !== undefined && { carbs100 }), ...(fat100 !== undefined && { fat100 }),
+});
+
 // Producto de Open Food Facts: sin calorías creíbles se descarta, nunca cuenta como 0.
 export function fromOFF(hit) {
   const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
@@ -131,17 +137,22 @@ export function fromOFF(hit) {
   if (!name || kcal === null || kcal < 0 || kcal > 902) return null;
   let protein = num(hit.nutriments.proteins_100g);
   if (protein !== null && (protein < 0 || protein > 100)) protein = null;
+  const macros = {};
+  for (const [key, field] of [['carbs100', 'carbohydrates_100g'], ['fat100', 'fat_100g']]) {
+    const v = num(hit.nutriments[field]);
+    if (v !== null && v >= 0 && v <= 100) macros[key] = v;
+  }
   const brand = String([hit.brands].flat()[0] ?? '').split(',')[0].replace(/^[a-z]{2}:/, '').trim();
   return {
     name: name + (brand ? ` (${brand})` : '') + (protein === null ? ' · proteína sin dato' : ''),
-    aliases: [], kcal100: kcal, protein100: protein ?? 0, portions: [],
+    aliases: [], kcal100: kcal, protein100: protein ?? 0, ...macros, portions: [],
   };
 }
 
-const ANALYZE = 'Analiza la foto de mi comida. Identifica cada alimento, incluidos aceites y salsas probables, y estima los gramos, las calorías totales y la proteína total de esa cantidad. Si es una etiqueta nutricional, usa sus datos y una porción.';
+const ANALYZE = 'Analiza la foto de mi comida. Identifica cada alimento, incluidos aceites y salsas probables, y estima los gramos, las calorías totales, la proteína total, los carbohidratos totales y la grasa total de esa cantidad. Si algo lleva leche o es probable que la lleve, nómbrala en el alimento (por ejemplo, «Café con leche»). Si es una etiqueta nutricional, usa sus datos y una porción.';
 
 export const CLAUDE_PROMPT = `${ANALYZE} Responde solo con JSON, sin más texto, con este formato:
-[{"alimento":"Arroz blanco cocido","gramos":180,"kcal":234,"proteina":5}]`;
+[{"alimento":"Arroz blanco cocido","gramos":180,"kcal":234,"proteina":5,"carbohidratos":51,"grasa":0.5}]`;
 
 function findArray(text) {
   const start = text.search(/\[\s*[{\]]/);
@@ -158,11 +169,16 @@ export function parseClaude(text) {
   }
   return data.map((x, i) => {
     const name = typeof x?.alimento === 'string' ? x.alimento.trim() : '';
-    const { gramos, kcal, proteina } = x ?? {};
+    const { gramos, kcal, proteina, carbohidratos, grasa } = x ?? {};
+    const optional = v => v == null || (isNum(v) && v <= gramos);
     const ok = name && Number.isFinite(gramos) && gramos > 0 && isNum(kcal) && isNum(proteina) &&
-      kcal / gramos <= 9.02 && proteina <= gramos;
+      kcal / gramos <= 9.02 && proteina <= gramos && optional(carbohidratos) && optional(grasa);
     if (!ok) throw new Error(`El alimento ${i + 1} está incompleto o tiene cifras imposibles. No se guardó nada.`);
-    return { name, grams: gramos, kcal100: kcal * 100 / gramos, protein100: proteina * 100 / gramos };
+    return {
+      name, grams: gramos, kcal100: kcal * 100 / gramos, protein100: proteina * 100 / gramos,
+      ...(carbohidratos != null && { carbs100: carbohidratos * 100 / gramos }),
+      ...(grasa != null && { fat100: grasa * 100 / gramos }),
+    };
   });
 }
 
@@ -197,8 +213,9 @@ export function geminiBody(imageBase64, model) {
               type: 'object',
               properties: {
                 alimento: { type: 'string' }, gramos: { type: 'number' }, kcal: { type: 'number' }, proteina: { type: 'number' },
+                carbohidratos: { type: 'number' }, grasa: { type: 'number' },
               },
-              required: ['alimento', 'gramos', 'kcal', 'proteina'],
+              required: ['alimento', 'gramos', 'kcal', 'proteina', 'carbohidratos', 'grasa'],
             },
           },
         },
