@@ -1,7 +1,7 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
-  pickItem,
+  pickItem, hasMilk,
 } from './core.js';
 import { FOODS } from './foods.js';
 
@@ -95,6 +95,8 @@ function addEntries(items, meal, message) {
 }
 
 const itemKcal = i => totals([i]).kcal;
+const milkNote = (name, tag = 'p') => state.profile?.milkWarning !== false && hasMilk(name)
+  ? h(tag, { class: 'warn' }, 'Puede llevar leche con lactosa') : null;
 
 /* ---------- navegación ---------- */
 
@@ -187,7 +189,7 @@ function entryRow(entry) {
       h('button', { type: 'submit', class: 'primary' }, 'Guardar'),
       button('Borrar', () => removeEntries([entry], 'Registro borrado.')))));
   }, { class: 'item' });
-  row.append(h('span', {}, entry.name, h('br'), h('span', { class: 'muted' }, `${nf1.format(entry.grams)} g`)),
+  row.append(h('span', {}, entry.name, h('br'), h('span', { class: 'muted' }, `${nf1.format(entry.grams)} g`), milkNote(entry.name, 'span')),
     h('span', {}, `${fmt(itemKcal(entry))} kcal`));
   li.append(row);
   return li;
@@ -242,7 +244,7 @@ function foodPanel(food, meal) {
     const g = grams();
     if (!(g > 0)) return toast('Escribe una cantidad mayor que 0.');
     addEntries([{ ...food, grams: g }], meal.value);
-  }, h('h2', {}, food.name), h('p', { class: 'muted' }, `${fmt(food.kcal100)} kcal por 100 g`),
+  }, h('h2', {}, food.name), h('p', { class: 'muted' }, `${fmt(food.kcal100)} kcal por 100 g`), milkNote(food.name),
   field('Medida', unit), field('Cantidad', amount), preview, h('button', { type: 'submit', class: 'primary' }, 'Añadir'));
 }
 
@@ -433,7 +435,7 @@ function addPhoto(body, meal) {
       const update = () => { info.textContent = `${fmt(itemKcal({ ...item, grams: parseNum(grams.value) ?? 0 }))} kcal`; };
       grams.addEventListener('input', update);
       update();
-      const li = h('li', {}, field(`${item.name}: gramos`, grams),
+      const li = h('li', {}, field(`${item.name}: gramos`, grams), milkNote(item.name),
         h('div', { class: 'row between' }, info, button('Quitar', () => { row.removed = true; li.remove(); }, { 'aria-label': `Quitar ${item.name}` })), h('p'));
       return Object.assign(row, { li });
     });
@@ -583,6 +585,7 @@ function viewSettings() {
     h('option', { value: '1.725' }, 'Alta: ejercicio intenso 6 o 7 días'));
   const deficit = h('select', { value: String(p?.deficit ?? 400) },
     [300, 400, 500].map(d => h('option', { value: String(d) }, `${d} kcal menos al día`)));
+  const milk = h('input', { type: 'checkbox', checked: p?.milkWarning !== false });
 
   view.append(result, card(form(() => {
     const year = new Date().getFullYear();
@@ -594,7 +597,7 @@ function viewSettings() {
     const ok = commit(s => {
       s.profile = {
         sex: sex.value, birthYear: by, heightCm: cm, activity: Number(activity.value), deficit: Number(deficit.value),
-        adjust: s.profile?.adjust ?? 0, adjustedOn: s.profile?.adjustedOn ?? null,
+        adjust: s.profile?.adjust ?? 0, adjustedOn: s.profile?.adjustedOn ?? null, milkWarning: milk.checked,
       };
       // Solo se anota un peso si es nuevo, para no inventar registros en la tendencia.
       if (weight.value !== (kg ? dec(kg) : '')) {
@@ -608,6 +611,7 @@ function viewSettings() {
   },
   field('Sexo (para la fórmula)', sex), field('Año de nacimiento', birth), field('Altura (cm)', height), field('Peso (kg)', weight),
   field('Actividad', activity), field('Déficit', deficit),
+  h('label', { class: 'check' }, milk, h('span', {}, 'Avisar de la leche con lactosa')),
   h('button', { type: 'submit', class: 'primary' }, ready ? 'Guardar cambios' : 'Calcular mi objetivo'))),
   ready ? geminiCard() : '', backupCard(), h('p', { class: 'muted' }, `Versión ${VERSION}`));
 }

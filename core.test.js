@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk } from './core.js';
 import { FOODS } from './foods.js';
 
 test('números y fechas', () => {
@@ -140,6 +140,21 @@ test('carbohidratos y grasa en todas las entradas', () => {
   const base = { name: 'A', grams: 1, kcal100: 2, protein100: 3 };
   assert.deepEqual(pickItem({ ...base, aliases: [], portions: [] }), base);
   assert.deepEqual(pickItem({ ...base, carbs100: 0, fat100: 4, id: 'z' }), { ...base, carbs100: 0, fat100: 4 });
+});
+
+test('aviso de leche', () => {
+  for (const name of ['Leche entera', 'Leche descremada', 'Café con leche', 'Batido de fresa con leche', 'Capuchino',
+    'Arroz con leche', 'Leche semidescremada (2%)', 'Puré de papa con leche', 'CAFE CON LECHE', 'Cappuccino',
+    'Leche condensada', 'Arepa con queso y café con leche']) assert.equal(hasMilk(name), true, name);
+  for (const name of ['Leche sin lactosa', 'Café con leche deslactosada', 'Leche de soya', 'Leche de almendras', 'Leche de coco',
+    'Dulce de leche', 'Chocolate con leche', 'Queso mozzarella de leche entera', 'Yogur natural entero', 'Leche de tigre',
+    'Crema de leche espesa', 'Helado de vainilla', 'Leche entera, sin lactosa', 'Leche de avena', 'Capuchino con leche de soya',
+    'Lechuga', 'Mantequilla']) assert.equal(hasMilk(name), false, name);
+  const s = { version: 1, profile: { sex: 'h', birthYear: 1996, heightCm: 175, activity: 1.375, deficit: 400, adjust: 0 },
+    entries: [], meals: [], weights: [] };
+  for (const [v, ok] of [[true, true], [false, true], ['no', false]]) {
+    assert.equal(validState({ ...s, profile: { ...s.profile, milkWarning: v } }), ok);
+  }
 });
 
 test('envasado con tres decimales no se lee como miles', () => {

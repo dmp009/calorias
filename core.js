@@ -76,7 +76,8 @@ const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum
 function isProfile(p) {
   return isObj(p) && ['h', 'm'].includes(p.sex) && isNum(p.birthYear) && isNum(p.heightCm) && p.heightCm > 0 &&
     [1.2, 1.375, 1.55, 1.725].includes(p.activity) && [300, 400, 500].includes(p.deficit) &&
-    Number.isFinite(p.adjust) && (p.adjustedOn == null || isDate(p.adjustedOn));
+    Number.isFinite(p.adjust) && (p.adjustedOn == null || isDate(p.adjustedOn)) &&
+    (p.milkWarning === undefined || typeof p.milkWarning === 'boolean');
 }
 
 export function validState(x) {
@@ -108,6 +109,21 @@ export function save(storage, state) {
 export const STORAGE_KEY = KEY;
 
 const plain = s => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+// Leche con lactosa según el nombre: primero se quita lo que se llama "leche" pero no avisa.
+const NO_MILK = new RegExp([
+  'dulce de leche', 'crema de leche', 'chocolate(?: blanco)? con leche', 'leche de tigre',
+  '(?:queso|yogur\\w*|helado|mantequilla|nata)(?: (?!y\\b|con\\b)\\w+){0,3} (?:de|con) leche',
+  'leche(?: de)? (?:vegetal|soya|soja|almendras?|coco|avena|arroz)',
+  'leche(?: (?!con\\b|y\\b)\\w+){0,3} (?:sin lactosa|deslactosada)',
+].map(p => `\\b${p}\\b`).join('|'), 'g');
+
+export function hasMilk(name) {
+  const s = plain(name).replace(/[^a-z0-9]+/g, ' ');
+  if (/\bleche\b/.test(s.replace(NO_MILK, ''))) return true;
+  // Un capuchino o latte lleva leche salvo que el nombre diga que es otra.
+  return /\b(?:cap+uc+h?in[oa]|latte)\b/.test(s) && !/\b(?:leche|sin lactosa|deslactosad[oa]|vegetal)\b/.test(s);
+}
 
 export function searchFoods(foods, q) {
   const query = plain(q);
