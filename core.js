@@ -33,14 +33,20 @@ export function target(profile, kg, year) {
   if (age < 18) { kcal = tdee; reason = 'menor'; }
   else if (kg / m2 < 18.5) { kcal = tdee; reason = 'imc'; }
   else if (kcal < min) { kcal = Math.min(min, tdee); reason = 'minimo'; }
-  return { kcal: Math.round(kcal), protein: Math.round(1.6 * Math.min(kg, 30 * m2)), tdee: Math.round(tdee), reason };
+  const total = Math.round(kcal), protein = Math.round(1.6 * Math.min(kg, 30 * m2));
+  const fat = Math.round(total * 0.3 / 9);
+  const carbs = Math.max(0, Math.round((total - protein * 4 - fat * 9) / 4));
+  return { kcal: total, protein, fat, carbs, tdee: Math.round(tdee), reason };
 }
 
 export function totals(items) {
   return items.reduce((t, i) => ({
     kcal: t.kcal + i.grams * i.kcal100 / 100,
     protein: t.protein + i.grams * i.protein100 / 100,
-  }), { kcal: 0, protein: 0 });
+    carbs: t.carbs + i.grams * (i.carbs100 ?? 0) / 100,
+    fat: t.fat + i.grams * (i.fat100 ?? 0) / 100,
+    missing: t.missing + (i.carbs100 === undefined || i.fat100 === undefined ? 1 : 0),
+  }), { kcal: 0, protein: 0, carbs: 0, fat: 0, missing: 0 });
 }
 
 // Compara la media de los últimos 7 días con la de los 7 anteriores.
@@ -64,7 +70,8 @@ const isStr = x => typeof x === 'string';
 const isNum = x => Number.isFinite(x) && x >= 0;
 const isDate = x => isStr(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && addDays(x, 0) === x;
 const list = (x, ok) => Array.isArray(x) && x.every(i => isObj(i) && ok(i));
-const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum(i.protein100);
+const isOpt = x => x === undefined || isNum(x);
+const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum(i.protein100) && isOpt(i.carbs100) && isOpt(i.fat100);
 
 function isProfile(p) {
   return isObj(p) && ['h', 'm'].includes(p.sex) && isNum(p.birthYear) && isNum(p.heightCm) && p.heightCm > 0 &&

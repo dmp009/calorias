@@ -14,7 +14,7 @@ test('números y fechas', () => {
 test('objetivo', () => {
   const p = { sex: 'h', birthYear: 1996, heightCm: 175, activity: 1.375, deficit: 400, adjust: 0 };
   // reposo 1748,75; gasto 2404,53
-  assert.deepEqual(target(p, 80, 2026), { kcal: 2005, protein: 128, tdee: 2405, reason: null });
+  assert.deepEqual(target(p, 80, 2026), { kcal: 2005, protein: 128, fat: 67, carbs: 223, tdee: 2405, reason: null });
   const menor = target({ ...p, birthYear: 2010 }, 80, 2026);
   assert.equal(menor.reason, 'menor'); assert.equal(menor.kcal, menor.tdee);
   const imc = target(p, 50, 2026);
@@ -24,7 +24,9 @@ test('objetivo', () => {
 });
 
 test('totales', () => {
-  assert.deepEqual(totals([{ grams: 150, kcal100: 200, protein100: 10 }]), { kcal: 300, protein: 15 });
+  const sin = { grams: 150, kcal100: 200, protein100: 10 };
+  assert.deepEqual(totals([sin]), { kcal: 300, protein: 15, carbs: 0, fat: 0, missing: 1 });
+  assert.deepEqual(totals([sin, { ...sin, carbs100: 20, fat100: 4 }]), { kcal: 600, protein: 30, carbs: 30, fat: 6, missing: 1 });
 });
 
 test('tendencia y consejo', () => {
@@ -73,11 +75,19 @@ test('validState rechaza datos malos', () => {
   assert.equal(bad(s => { s.meals[0].items[0].protein100 = Infinity; }), false);
   assert.equal(bad(s => { s.profile.heightCm = -1; }), false);
   assert.equal(bad(s => { s.profile.adjust = -100; }), true);
+  for (const key of ['carbs100', 'fat100']) {
+    assert.equal(bad(s => { s.entries[0][key] = 0; s.meals[0].items[0][key] = 12.5; }), true);
+    for (const v of [-1, Infinity, '3', null]) {
+      assert.equal(bad(s => { s.entries[0][key] = v; }), false, `${key} ${v}`);
+      assert.equal(bad(s => { s.meals[0].items[0][key] = v; }), false, `${key} ${v}`);
+    }
+  }
 });
 
 test('alimentos', () => {
   assert.ok(FOODS.length >= 140);
   assert.ok(FOODS.every(f => f.kcal100 >= 0 && f.kcal100 <= 902 && f.protein100 >= 0 && f.protein100 <= 100));
+  assert.ok(FOODS.every(f => [f.carbs100, f.fat100].every(v => Number.isFinite(v) && v >= 0 && v <= 100)));
   assert.equal(new Set(FOODS.map(f => f.name)).size, FOODS.length);
   assert.ok(searchFoods(FOODS, 'platano').length);           // sin tilde
   assert.ok(searchFoods(FOODS, 'palta').some(f => /aguacate/i.test(f.name)));

@@ -34,8 +34,9 @@ def main(zip_path):
                 errors.append(f'{name}: no existe la porción {modifier!r}')
                 continue
             portions.append({'label': label, 'grams': round(match['gramWeight'] / match.get('amount', 1), 1)})
+        macros = {key: nutrients[n] for key, n in (('carbs100', 1005), ('fat100', 1004)) if nutrients.get(n) is not None}
         foods.append({'name': name, 'aliases': item['aliases'], 'kcal100': kcal,
-                      'protein100': protein, 'portions': portions})
+                      'protein100': protein, **macros, 'portions': portions})
     if errors:
         sys.exit('\n'.join(errors))
     lines = ',\n'.join(json.dumps(f, ensure_ascii=False, separators=(',', ':')) for f in foods)
