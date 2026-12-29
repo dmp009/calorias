@@ -1,10 +1,11 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude,
+  searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODEL, geminiBody, parseGemini, geminiError,
 } from './core.js';
 import { FOODS } from './foods.js';
 
 const EXPORT_KEY = 'calorias.exported';
+const GEMINI_KEY = 'calorias.gemini';   // aparte del estado: así nunca entra en las copias
 const MEAL_NAMES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena', snack: 'Snack' };
 const REASONS = {
   menor: 'Eres menor de 18: te muestro mantenimiento. Consulta con un profesional antes de hacer déficit.',
@@ -203,7 +204,7 @@ function removeEntry(entry) {
 function viewAdd() {
   const meal = mealSelect();
   const body = h('div');
-  const modes = { buscar: ['Buscar', addSearch], foto: ['Foto con Claude', addPhoto], mano: ['A mano', addManual] };
+  const modes = { buscar: ['Buscar', addSearch], foto: ['Foto', addPhoto], mano: ['A mano', addManual] };
   const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Forma de añadir' });
   const open = key => {
     addMode = key;
@@ -306,6 +307,71 @@ function addManual(body, meal) {
   field('Proteína total en gramos (opcional)', protein), h('button', { type: 'submit', class: 'primary' }, 'Añadir'))));
 }
 
+/* ---------- Gemini: la clave solo viaja a Google ---------- */
+
+const geminiKey = () => { try { return localStorage.getItem(GEMINI_KEY); } catch { return null; } };
+
+async function gemini(path, key, body) {
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-goog-api-key': key, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (e) {
+    throw new Error(e.name === 'TimeoutError' ? 'Gemini tardó demasiado. Inténtalo de nuevo.' : 'No pude conectar con Gemini. Revisa la conexión.');
+  }
+  if (!res.ok) throw new Error(geminiError(res.status, await res.text().catch(() => '')));
+  try {
+    return await res.json();
+  } catch {
+    throw new Error('La respuesta de Gemini llegó incompleta. Inténtalo de nuevo.');
+  }
+}
+
+async function photoToJpeg(file) {
+  let image;
+  try { image = await createImageBitmap(file); } catch { throw new Error('No puedo leer esa imagen. Prueba con otra foto.'); }
+  const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+  const canvas = h('canvas', { width: Math.round(image.width * scale), height: Math.round(image.height * scale) });
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
+function directPhoto(review, result) {
+  const key = geminiKey();
+  if (!key) {
+    return h('section', { class: 'card notice' }, h('h2', {}, 'Foto directa'),
+      h('p', {}, 'Con una clave de Gemini, la app abre la cámara y calcula la comida sin copiar ni pegar.'),
+      button('Configurar en Ajustes', () => show('ajustes')));
+  }
+  const buttons = [];
+  const picker = (label, attrs, cls) => {
+    const input = h('input', { type: 'file', accept: 'image/*', hidden: true, ...attrs });
+    input.addEventListener('change', async () => {
+      const file = input.files[0];
+      input.value = '';
+      if (!file) return;
+      buttons.forEach(b => { b.disabled = true; });
+      result.replaceChildren(h('p', { role: 'status' }, 'Analizando la foto…'));
+      try {
+        review(parseGemini(await gemini('interactions', key, geminiBody(await photoToJpeg(file)))));
+      } catch (e) {
+        result.replaceChildren(h('p', { role: 'alert' }, e.message));
+      }
+      buttons.forEach(b => { b.disabled = false; });
+    });
+    const b = button(label, () => input.click(), { class: cls });
+    buttons.push(b);
+    return [b, input];
+  };
+  return card(h('div', { class: 'row' }, picker('Hacer foto', { capture: 'environment' }, 'primary grow'), picker('Elegir imagen', {}, 'grow')),
+    h('p', { class: 'muted' }, 'La foto se envía a Google para analizarla. Encuadra solo la comida.'));
+}
+
 function addPhoto(body, meal) {
   const paste = h('textarea', { autocomplete: 'off' });
   const promptBox = h('textarea', { readonly: true, hidden: true, 'aria-label': 'Texto para Claude', value: CLAUDE_PROMPT });
@@ -321,13 +387,13 @@ function addPhoto(body, meal) {
     }
   };
   const read = () => {
-    let items;
     try {
-      items = parseClaude(paste.value);
+      review(parseClaude(paste.value));
     } catch (e) {
       result.replaceChildren(h('p', { role: 'alert' }, e.message));
-      return;
     }
+  };
+  const review = items => {
     const rows = items.map(item => {
       const grams = numberInput(dec(item.grams));
       const info = h('span', { class: 'muted' });
@@ -350,11 +416,12 @@ function addPhoto(body, meal) {
     }, h('ul', {}, rows.map(r => r.li)), h('button', { type: 'submit', class: 'primary' }, 'Guardar'))));
   };
 
-  body.append(card(
+  body.append(directPhoto(review, result), result, h('details', { class: 'card', open: !geminiKey() },
+    h('summary', {}, 'Copiar y pegar con Claude'),
     h('p', {}, '1. Copia el texto.'), button('Copiar texto', copy), promptBox,
     h('p', {}, '2. En la app de Claude, adjunta la foto de tu comida, pega el texto y envíalo.'),
     h('p', {}, '3. Copia la respuesta y pégala aquí.'),
-    field('Respuesta de Claude', paste), button('Leer respuesta', read, { class: 'primary' })), result);
+    field('Respuesta de Claude', paste), button('Leer respuesta', read, { class: 'primary' })));
 }
 
 /* ---------- Mis comidas ---------- */
@@ -510,7 +577,45 @@ function viewSettings() {
   field('Sexo (para la fórmula)', sex), field('Año de nacimiento', birth), field('Altura (cm)', height), field('Peso (kg)', weight),
   field('Actividad', activity), field('Déficit', deficit),
   h('button', { type: 'submit', class: 'primary' }, ready ? 'Guardar cambios' : 'Calcular mi objetivo'))),
-  backupCard());
+  ready ? geminiCard() : '', backupCard());
+}
+
+function geminiCard() {
+  const box = card();
+  const draw = () => {
+    if (geminiKey()) {
+      return box.replaceChildren(h('h2', {}, 'Foto directa con Gemini'), h('p', {}, 'Clave guardada en este teléfono.'),
+        h('div', { class: 'row' },
+          button('Probar clave', async e => {
+            const b = e.currentTarget;
+            b.disabled = true;
+            try { await gemini(`models/${GEMINI_MODEL}`, geminiKey()); toast('La clave funciona.'); } catch (err) { toast(err.message); }
+            b.disabled = false;
+          }),
+          button('Borrar clave', () => { localStorage.removeItem(GEMINI_KEY); draw(); toast('Clave borrada de este teléfono.'); })));
+    }
+    const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    const submit = h('button', { type: 'submit', class: 'primary' }, 'Probar y guardar');
+    box.replaceChildren(h('h2', {}, 'Foto directa con Gemini'),
+      h('p', { class: 'muted' }, 'Crea una clave solo para esta app en Google AI Studio y pégala aquí. Se guarda en este teléfono y no entra en las copias. En el nivel gratuito, Google puede usar tus fotos para mejorar sus productos.'),
+      h('p', {}, h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'Abrir Google AI Studio')),
+      form(async () => {
+        const key = input.value.trim();
+        if (!/^[\x21-\x7e]+$/.test(key)) return toast('Pega la clave completa, sin espacios.');
+        submit.disabled = true;
+        try {
+          await gemini(`models/${GEMINI_MODEL}`, key);
+          try { localStorage.setItem(GEMINI_KEY, key); } catch { throw new Error('No se pudo guardar la clave en el teléfono.'); }
+          draw();
+          toast('La clave funciona y está guardada.');
+        } catch (e) {
+          toast(e.message);
+        }
+        submit.disabled = false;
+      }, field('Clave de Gemini', input), submit));
+  };
+  draw();
+  return box;
 }
 
 function backupDue() {

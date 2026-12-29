@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError } from './core.js';
 import { FOODS } from './foods.js';
 
 test('números y fechas', () => {
@@ -106,4 +106,21 @@ test('respuesta de Claude', () => {
 
 test('envasado con tres decimales no se lee como miles', () => {
   assert.equal(fromOFF({ product_name: 'X', nutriments: { 'energy-kcal_100g': 12.345, proteins_100g: 1.234 } }).protein100, 1.234);
+});
+
+test('foto con Gemini', () => {
+  const body = geminiBody('QUJD');
+  assert.equal(body.store, false);
+  assert.deepEqual(body.input[0], { type: 'image', data: 'QUJD', mime_type: 'image/jpeg' });
+  const reply = text => ({ steps: [{ type: 'user_input', content: [{ type: 'text', text: 'no usar' }] }, { type: 'thought' },
+    { type: 'model_output', content: [{ type: 'text', text }] }] });
+  assert.deepEqual(parseGemini(reply('[{"alimento":"Arroz","gramos":200,"kcal":260,"proteina":5}]')),
+    [{ name: 'Arroz', grams: 200, kcal100: 130, protein100: 2.5 }]);
+  assert.throws(() => parseGemini(reply('[]')), /No reconozco comida/);
+  assert.throws(() => parseGemini(reply('[{"alimento":"Arroz","gramos":0,"kcal":1,"proteina":0}]')));
+  assert.throws(() => parseGemini({}), /ningún resultado/);
+  assert.match(geminiError(400, '"reason": "API_KEY_INVALID"'), /clave/);
+  assert.match(geminiError(429), /límite/);
+  assert.match(geminiError(503), /saturado/);
+  assert.match(geminiError(400), /error 400/);
 });

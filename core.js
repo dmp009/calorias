@@ -153,3 +153,48 @@ export function parseClaude(text) {
     return { name, grams: gramos, kcal100: kcal * 100 / gramos, protein100: proteina * 100 / gramos };
   });
 }
+
+export const GEMINI_MODEL = 'gemini-3.8-flash';
+
+export function geminiBody(imageBase64) {
+  return {
+    model: GEMINI_MODEL,
+    store: false,
+    input: [
+      { type: 'image', data: imageBase64, mime_type: 'image/jpeg' },
+      { type: 'text', text: `${CLAUDE_PROMPT}\nEscribe los nombres en español. Si no hay comida ni etiqueta, responde [].` },
+    ],
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            alimento: { type: 'string' }, gramos: { type: 'number' }, kcal: { type: 'number' }, proteina: { type: 'number' },
+          },
+          required: ['alimento', 'gramos', 'kcal', 'proteina'],
+        },
+      },
+    },
+  };
+}
+
+export function parseGemini(response) {
+  const text = (response?.steps ?? []).filter(s => s.type === 'model_output')
+    .flatMap(s => s.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('');
+  if (!text) throw new Error('Gemini no devolvió ningún resultado. Prueba con otra foto.');
+  if (/^\s*\[\s*\]\s*$/.test(text)) throw new Error('No reconozco comida en la foto. Prueba con más luz o más cerca.');
+  return parseClaude(text);
+}
+
+export function geminiError(status, body = '') {
+  if (status === 401 || /API_KEY_INVALID|API key not valid/i.test(body)) return 'La clave de Gemini no es válida. Si es nueva, espera un minuto y revísala en Ajustes.';
+  if (status === 402) return 'Tu cuenta de Gemini se ha quedado sin saldo.';
+  if (status === 403) return 'Google no permite usar Gemini con esta clave. Revisa el proyecto en Google AI Studio.';
+  if (status === 404) return 'El modelo de Gemini ya no está disponible: hay que actualizar la app.';
+  if (status === 429) return 'Has llegado al límite de uso de Gemini. Espera un poco o usa «Copiar y pegar».';
+  if (status >= 500) return 'Gemini está saturado ahora mismo. Inténtalo de nuevo en un momento.';
+  return `Gemini rechazó la petición (error ${status}).`;
+}
