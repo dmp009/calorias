@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT } from './core.js';
+import { FOODS } from './foods.js';
+
+test('números y fechas', () => {
+  assert.equal(parseNum('72,5'), 72.5); assert.equal(parseNum('1.200'), 1200); assert.equal(parseNum('0,125'), 0.125); assert.equal(parseNum(''), null); assert.equal(parseNum('abc'), null);
+  assert.equal(parseNum('1e999'), null);
+  assert.equal(localDate(new Date(2026, 11, 29, 23, 59)), '2026-12-29');
+});
+
+test('objetivo', () => {
+  const p = { sex: 'h', birthYear: 1996, heightCm: 175, activity: 1.375, deficit: 400, adjust: 0 };
+  // reposo 1748,75; gasto 2404,53
+  assert.deepEqual(target(p, 80, 2026), { kcal: 2005, protein: 128, tdee: 2405, reason: null });
+  const menor = target({ ...p, birthYear: 2010 }, 80, 2026);
+  assert.equal(menor.reason, 'menor'); assert.equal(menor.kcal, menor.tdee);
+  const imc = target(p, 50, 2026);
+  assert.equal(imc.reason, 'imc'); assert.equal(imc.kcal, imc.tdee);
+  const low = target({ ...p, sex: 'm', heightCm: 155, activity: 1.2, deficit: 500 }, 50, 2026);
+  assert.equal(low.kcal, 1200); assert.equal(low.reason, 'minimo');
+});
+
+test('totales', () => {
+  assert.deepEqual(totals([{ grams: 150, kcal100: 200, protein100: 10 }]), { kcal: 300, protein: 15 });
+});
+
+test('tendencia y consejo', () => {
+  const day = i => localDate(new Date(2026, 11, 16 + i));
+  const weights = Array.from({ length: 14 }, (_, i) => ({ date: day(i), kg: i < 7 ? 80 : 79.2 }));
+  const t = trend(weights, day(13));
+  assert.ok(Math.abs(t.pctPerWeek + 1) < 1e-9); assert.ok(Math.abs(t.avg - 79.2) < 1e-9);
+  assert.equal(trend(weights.slice(0, 9), day(13)), null);   // 2 en la última semana
+  assert.equal(trend(weights.slice(5), day(13)), null);      // 2 en la anterior
+  assert.equal(advice({ pctPerWeek: -0.1 }, 21), -100);
+  assert.equal(advice({ pctPerWeek: -1.3 }, 21), 100);
+  assert.equal(advice({ pctPerWeek: -0.7 }, 21), null);
+  assert.equal(advice({ pctPerWeek: -0.1 }, 10), null);
+  assert.equal(advice(null, 21), null);
+});
+
+test('guardado', () => {
+  const empty = load({ getItem: () => null });
+  assert.ok(validState(empty)); assert.equal(empty.profile, null);
+  assert.throws(() => load({ getItem: () => '{roto' }));
+  assert.throws(() => load({ getItem: () => '{"version":1}' }));
+  assert.equal(save({ setItem() { throw new Error('lleno'); } }, {}), false);
+  assert.equal(save({ setItem() {} }, empty), true);
+});
+
+test('validState rechaza datos malos', () => {
+  const item = { name: 'Arroz', grams: 100, kcal100: 130, protein100: 2 };
+  const good = {
+    version: 1,
+    profile: { sex: 'h', birthYear: 1996, heightCm: 175, activity: 1.375, deficit: 400, adjust: 0, adjustedOn: null },
+    entries: [{ id: 'a', date: '2026-12-29', meal: 'cena', ...item }],
+    meals: [{ id: 'b', name: 'Cena', items: [item] }],
+    weights: [{ date: '2026-12-29', kg: 80 }],
+  };
+  assert.ok(validState(good));
+  const bad = fn => { const c = structuredClone(good); fn(c); return validState(c); };
+  assert.equal(validState(null), false);
+  assert.equal(bad(s => delete s.entries), false);
+  assert.equal(bad(s => delete s.meals), false);
+  assert.equal(bad(s => delete s.weights), false);
+  assert.equal(bad(s => { s.entries[0].grams = NaN; }), false);
+  assert.equal(bad(s => { s.entries[0].kcal100 = -1; }), false);
+  assert.equal(bad(s => { s.entries[0].date = '29/12/2026'; }), false);
+  assert.equal(bad(s => { s.weights[0].date = '2026-13-01'; }), false);
+  assert.equal(bad(s => { s.weights[0].kg = '80'; }), false);
+  assert.equal(bad(s => { s.meals[0].items[0].protein100 = Infinity; }), false);
+  assert.equal(bad(s => { s.profile.heightCm = -1; }), false);
+  assert.equal(bad(s => { s.profile.adjust = -100; }), true);
+});
+
+test('alimentos', () => {
+  assert.ok(FOODS.length >= 140);
+  assert.ok(FOODS.every(f => f.kcal100 >= 0 && f.kcal100 <= 902 && f.protein100 >= 0 && f.protein100 <= 100));
+  assert.equal(new Set(FOODS.map(f => f.name)).size, FOODS.length);
+  assert.ok(searchFoods(FOODS, 'platano').length);           // sin tilde
+  assert.ok(searchFoods(FOODS, 'palta').some(f => /aguacate/i.test(f.name)));
+  assert.deepEqual(searchFoods(FOODS, '  '), []);
+  assert.ok(searchFoods(FOODS, 'a').length <= 20);
+  assert.match(searchFoods(FOODS, 'pan')[0].name, /^Pan/);
+});
+
+test('envasados', () => {
+  assert.equal(fromOFF({ product_name: 'X', nutriments: { proteins_100g: 5 } }), null);
+  assert.equal(fromOFF({ product_name: 'X', nutriments: { 'energy-kcal_100g': 950 } }), null);
+  assert.equal(fromOFF({ nutriments: { 'energy-kcal_100g': 100 } }), null);
+  assert.equal(fromOFF({ product_name: 'Yogur', brands: ['xx:onei'], nutriments: { 'energy-kcal_100g': 118, proteins_100g: 10 } }).name, 'Yogur (onei)');
+  const sin = fromOFF({ product_name: 'X', nutriments: { 'energy-kcal_100g': 100 } });
+  assert.equal(sin.name, 'X · proteína sin dato'); assert.equal(sin.protein100, 0);
+});
+
+test('respuesta de Claude', () => {
+  const ok = '[{"alimento":"Arroz","gramos":200,"kcal":260,"proteina":5}]';
+  const item = [{ name: 'Arroz', grams: 200, kcal100: 130, protein100: 2.5 }];
+  assert.deepEqual(parseClaude('Claro:\n```json\n' + ok + '\n```'), item);
+  assert.deepEqual(parseClaude(ok + '\nNota [1]: es una estimación.'), item);
+  for (const bad of ['hola', '[]', ok.replace('200', '0'), ok.replace('260', '"mucho"'), ok.replace('260', '-1'),
+    ok.replace('260', '9000'), ok.slice(0, -5), ok.replace(']', ',{"alimento":"Pan"}]')]) assert.throws(() => parseClaude(bad), bad);
+  assert.match(CLAUDE_PROMPT, /Responde solo con JSON/);
+});
+
+test('envasado con tres decimales no se lee como miles', () => {
+  assert.equal(fromOFF({ product_name: 'X', nutriments: { 'energy-kcal_100g': 12.345, proteins_100g: 1.234 } }).protein100, 1.234);
+});

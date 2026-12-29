@@ -1,0 +1,155 @@
+const KEY = 'calorias.v1';
+export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
+
+export function parseNum(text) {
+  let s = String(text ?? '').trim();
+  // Tres cifras tras el separador son miles: 1.200 → 1200, pero 0,125 sigue siendo decimal.
+  s = /^[1-9]\d{0,2}[.,]\d{3}$/.test(s) ? s.replace(/[.,]/, '') : s.replace(',', '.');
+  const n = Number(s);
+  return s && Number.isFinite(n) ? n : null;
+}
+
+export function localDate(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function addDays(date, n) {
+  const [y, m, d] = date.split('-').map(Number);
+  return localDate(new Date(y, m - 1, d + n));
+}
+
+export function target(profile, kg, year) {
+  const { sex, birthYear, heightCm, activity, deficit, adjust = 0 } = profile;
+  const age = year - birthYear;
+  const m2 = (heightCm / 100) ** 2;
+  const tdee = (10 * kg + 6.25 * heightCm - 5 * age + (sex === 'h' ? 5 : -161)) * activity;
+  const min = sex === 'h' ? 1500 : 1200;
+  let kcal = tdee - deficit + adjust;
+  let reason = null;
+  if (age < 18) { kcal = tdee; reason = 'menor'; }
+  else if (kg / m2 < 18.5) { kcal = tdee; reason = 'imc'; }
+  else if (kcal < min) { kcal = Math.min(min, tdee); reason = 'minimo'; }
+  return { kcal: Math.round(kcal), protein: Math.round(1.6 * Math.min(kg, 30 * m2)), tdee: Math.round(tdee), reason };
+}
+
+export function totals(items) {
+  return items.reduce((t, i) => ({
+    kcal: t.kcal + i.grams * i.kcal100 / 100,
+    protein: t.protein + i.grams * i.protein100 / 100,
+  }), { kcal: 0, protein: 0 });
+}
+
+// Compara la media de los últimos 7 días con la de los 7 anteriores.
+export function trend(weights, today) {
+  const mean = (from, to) => {
+    const w = weights.filter(x => x.date >= addDays(today, from) && x.date <= addDays(today, to));
+    return w.length < 3 ? null : w.reduce((s, x) => s + x.kg, 0) / w.length;
+  };
+  const avg = mean(-6, 0), prev = mean(-13, -7);
+  return avg === null || prev === null ? null : { avg, pctPerWeek: (avg - prev) / prev * 100 };
+}
+
+export function advice(t, days) {
+  if (!t || days < 14) return null;
+  if (t.pctPerWeek > -0.25) return -100;
+  return t.pctPerWeek < -1 ? 100 : null;
+}
+
+const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+const isStr = x => typeof x === 'string';
+const isNum = x => Number.isFinite(x) && x >= 0;
+const isDate = x => isStr(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && addDays(x, 0) === x;
+const list = (x, ok) => Array.isArray(x) && x.every(i => isObj(i) && ok(i));
+const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum(i.protein100);
+
+function isProfile(p) {
+  return isObj(p) && ['h', 'm'].includes(p.sex) && isNum(p.birthYear) && isNum(p.heightCm) && p.heightCm > 0 &&
+    [1.2, 1.375, 1.55, 1.725].includes(p.activity) && [300, 400, 500].includes(p.deficit) &&
+    Number.isFinite(p.adjust) && (p.adjustedOn == null || isDate(p.adjustedOn));
+}
+
+export function validState(x) {
+  return isObj(x) && x.version === 1 && (x.profile === null || isProfile(x.profile)) &&
+    list(x.entries, e => isStr(e.id) && isDate(e.date) && MEALS.includes(e.meal) && isItem(e)) &&
+    list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
+    list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0);
+}
+
+export const emptyState = () => ({ version: 1, profile: null, entries: [], meals: [], weights: [] });
+
+export function load(storage) {
+  const raw = storage.getItem(KEY);
+  if (raw === null) return emptyState();
+  const state = JSON.parse(raw);
+  if (!validState(state)) throw new Error('Los datos guardados están dañados.');
+  return state;
+}
+
+export function save(storage, state) {
+  try {
+    storage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const STORAGE_KEY = KEY;
+
+const plain = s => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+export function searchFoods(foods, q) {
+  const query = plain(q);
+  if (!query) return [];
+  const words = query.split(/\s+/);
+  const rank = names => names.some(n => n === query || n.startsWith(query + ' ')) ? 0 :
+    names.some(n => n.startsWith(query)) ? 1 : 2;
+  return foods
+    .map(food => ({ food, names: [food.name, ...food.aliases].map(plain) }))
+    .filter(({ names }) => words.every(w => names.join(' ').includes(w)))
+    .sort((a, b) => rank(a.names) - rank(b.names))
+    .slice(0, 20)
+    .map(x => x.food);
+}
+
+// Producto de Open Food Facts: sin calorías creíbles se descarta, nunca cuenta como 0.
+export function fromOFF(hit) {
+  const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
+  const name = String(hit?.product_name ?? '').trim();
+  const kcal = num(hit?.nutriments?.['energy-kcal_100g']);
+  if (!name || kcal === null || kcal < 0 || kcal > 902) return null;
+  let protein = num(hit.nutriments.proteins_100g);
+  if (protein !== null && (protein < 0 || protein > 100)) protein = null;
+  const brand = String([hit.brands].flat()[0] ?? '').split(',')[0].replace(/^[a-z]{2}:/, '').trim();
+  return {
+    name: name + (brand ? ` (${brand})` : '') + (protein === null ? ' · proteína sin dato' : ''),
+    aliases: [], kcal100: kcal, protein100: protein ?? 0, portions: [],
+  };
+}
+
+export const CLAUDE_PROMPT = `Analiza la foto de mi comida. Identifica cada alimento, incluidos aceites y salsas probables, y estima los gramos, las calorías totales y la proteína total de esa cantidad. Si es una etiqueta nutricional, usa sus datos y una porción. Responde solo con JSON, sin más texto, con este formato:
+[{"alimento":"Arroz blanco cocido","gramos":180,"kcal":234,"proteina":5}]`;
+
+function findArray(text) {
+  const start = text.search(/\[\s*[{\]]/);
+  for (let end = text.lastIndexOf(']'); start >= 0 && end > start; end = text.lastIndexOf(']', end - 1)) {
+    try { return JSON.parse(text.slice(start, end + 1)); } catch { /* probar un cierre anterior */ }
+  }
+  return null;
+}
+
+export function parseClaude(text) {
+  const data = findArray(String(text));
+  if (!Array.isArray(data) || !data.length) {
+    throw new Error('No encontré la lista de alimentos. Copia la respuesta completa de Claude.');
+  }
+  return data.map((x, i) => {
+    const name = typeof x?.alimento === 'string' ? x.alimento.trim() : '';
+    const { gramos, kcal, proteina } = x ?? {};
+    const ok = name && Number.isFinite(gramos) && gramos > 0 && isNum(kcal) && isNum(proteina) &&
+      kcal / gramos <= 9.02 && proteina <= gramos;
+    if (!ok) throw new Error(`El alimento ${i + 1} está incompleto o tiene cifras imposibles. No se guardó nada.`);
+    return { name, grams: gramos, kcal100: kcal * 100 / gramos, protein100: proteina * 100 / gramos };
+  });
+}
