@@ -123,7 +123,7 @@ const plain = s => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase
 
 // Leche con lactosa según el nombre: primero se quita lo que se llama "leche" pero no avisa.
 const NO_MILK = new RegExp([
-  'dulce de leche', 'crema de leche', 'chocolate(?: blanco)? con leche', 'leche de tigre',
+  'sin leche', 'dulce de leche', 'crema de leche', 'chocolate(?: blanco)? con leche', 'leche de tigre',
   '(?:queso|yogur\\w*|helado|mantequilla|nata)(?: (?!y\\b|con\\b)\\w+){0,3} (?:de|con) leche',
   'leche(?: de)? (?:vegetal|soya|soja|almendras?|coco|avena|arroz)',
   'leche(?: (?!con\\b|y\\b)\\w+){0,3} (?:sin lactosa|deslactosada)',
@@ -131,9 +131,9 @@ const NO_MILK = new RegExp([
 
 export function hasMilk(name) {
   const s = plain(name).replace(/[^a-z0-9]+/g, ' ');
-  if (/\bleche\b/.test(s.replace(NO_MILK, ''))) return true;
-  // Un capuchino o latte lleva leche salvo que el nombre diga que es otra.
-  return /\b(?:cap+uc+h?in[oa]|latte)\b/.test(s) && !/\b(?:leche|sin lactosa|deslactosad[oa]|vegetal)\b/.test(s);
+  if (/\bleches?\b/.test(s.replace(NO_MILK, ''))) return true;
+  // Un capuchino, latte o batido lleva leche salvo que el nombre diga que es otra.
+  return /\b(?:cap+uc+h?in[oa]|latte|malteada|milkshake)\b|^batid[oa]\b/.test(s) && !/\b(?:leche|sin lactosa|deslactosad[oa]|vegetal|soya|soja|almendras?|avena|coco)\b/.test(s);
 }
 
 export function searchFoods(foods, q) {

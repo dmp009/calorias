@@ -227,3 +227,8 @@ test('reintentos de Gemini', async () => {
 test('la versión visible coincide con la caché', () => {
   assert.match(readFileSync(new URL('./sw.js', import.meta.url), 'utf8'), new RegExp(`'calorias-v${VERSION}'`));
 });
+
+test('batidos y malteadas avisan aunque no nombren la leche', () => {
+  for (const n of ['Batido de fresa', 'Malteada de vainilla', 'Milkshake de chocolate', 'Torta tres leches']) assert.equal(hasMilk(n), true, n);
+  for (const n of ['Huevo batido', 'Batido de plátano con leche de avena', 'Batido vegetal de mango', 'Batido sin lactosa', 'Latte de soya', 'Capuchino de avena', 'Capuchino sin leche', 'Galletas sin leche']) assert.equal(hasMilk(n), false, n);
+});

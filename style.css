@@ -51,11 +51,11 @@ li + li { border-top: 1px solid var(--line); }
 .ring .center { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; }
 .ring p { margin: 0; }
 .macros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
-.macro { margin: 0; padding: 10px 8px; text-align: center; overflow-wrap: anywhere; }
-.macro h2 { font-size: .8rem; margin: 0; }
+.macro { margin: 0; padding: 10px 4px; text-align: center; overflow-wrap: anywhere; }
+.macro h2 { font-size: .78rem; margin: 0; }
 .macro p { margin: 2px 0; }
 .macro .value { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.macro .bar { height: 8px; margin: 6px 0 0; }
+.macro .bar { height: 8px; margin: 6px 6px 0; }
 .carbs .bar > div { background: var(--carbs); }
 .protein .bar > div { background: var(--protein); }
 .fat .bar > div { background: var(--fat); }
