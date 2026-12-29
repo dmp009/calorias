@@ -1,3 +1,6 @@
+// Igual que CACHE en sw.js.
+export const VERSION = 5;
+
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
 
@@ -156,8 +159,8 @@ export function parseClaude(text) {
   });
 }
 
-// Por orden de preferencia; los siguientes cubren al primero cuando está saturado o sin cuota.
-export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+// El primero acierta más, pero en cuentas gratuitas suele dar 503; el segundo responde casi siempre.
+export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash'];
 
 export function geminiBody(imageBase64, model) {
   return {
@@ -191,29 +194,47 @@ export function geminiBody(imageBase64, model) {
 }
 
 export function parseGemini(response) {
-  const text = (response?.steps ?? []).filter(s => s.type === 'model_output')
-    .flatMap(s => s.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('');
+  const text = [
+    ...(response?.steps ?? []).filter(s => s.type === 'model_output').flatMap(s => s.content ?? []).filter(c => c.type === 'text'),
+    ...(response?.candidates?.[0]?.content?.parts ?? []).filter(p => !p.thought),
+  ].map(c => c.text ?? '').join('');
   if (!text) throw new Error('Gemini no devolvió ningún resultado. Prueba con otra foto.');
-  if (/"alimentos"\s*:\s*\[\s*\]/.test(text)) throw new Error('No reconozco comida en la foto. Prueba con más luz o más cerca.');
+  if (/"alimentos"\s*:\s*\[\s*\]|^[^[{]*\[\s*\][^\]}]*$/.test(text)) throw new Error('No reconozco comida en la foto. Prueba con más luz o más cerca.');
   return parseClaude(text);
 }
 
-// Prueba los modelos en orden; `call(model)` debe lanzar errores con `status`.
+// Petición a la API anterior de Google, por si la nueva falla con todos los modelos.
+export function geminiClassicBody(imageBase64) {
+  return { contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: CLAUDE_PROMPT }] }] };
+}
+
+// Prueba los modelos en orden; `call(model, classic)` debe lanzar errores con `status`.
 export async function withFallback(call, wait) {
-  const codes = [];
+  const [best, light, middle] = GEMINI_MODELS;
+  const details = [];
   let first;
-  for (const [model, delay] of [[GEMINI_MODELS[0], 0], [GEMINI_MODELS[0], 2000], [GEMINI_MODELS[1], 0], [GEMINI_MODELS[2], 4000]]) {
-    if (codes.at(-1) === 429 && model === GEMINI_MODELS[0]) continue;   // sin cuota: insistir no sirve
-    if (delay && codes.length) await wait(delay);
+  for (const [model, delay, classic] of [[best, 0, false], [light, 0, false], [middle, 0, false], [light, 3000, true]]) {
+    if (delay) await wait(delay);
     try {
-      return await call(model);
+      return await call(model, classic);
     } catch (e) {
-      if (!(e.status >= 500 || e.status === 429 || e.status === 404)) throw e;
+      details.push(`${model}${classic ? ' (API anterior)' : ''}: ${e.status ?? ''} ${e.reason ?? ''}`.trim());
       first ??= e;
-      codes.push(e.status);
+      if (!(e.status >= 500 || e.status === 429 || e.status === 404)) {
+        first = e;
+        break;
+      }
     }
   }
-  throw new Error(`${first.message} (${codes.join(', ')})`);
+  throw Object.assign(new Error(first.message), { details });
+}
+
+// Texto de error de Google, recortado para mostrarlo en pantalla.
+export function geminiReason(body) {
+  try {
+    const { error } = [JSON.parse(body)].flat()[0];
+    return String(error.message ?? '').slice(0, 160);
+  } catch { return ''; }
 }
 
 export function geminiError(status, body = '') {

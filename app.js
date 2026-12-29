@@ -1,6 +1,6 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback,
+  searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
 } from './core.js';
 import { FOODS } from './foods.js';
 
@@ -318,12 +318,16 @@ async function gemini(path, key, body) {
       method: body ? 'POST' : 'GET',
       headers: { 'x-goog-api-key': key, ...(body && { 'Content-Type': 'application/json' }) },
       body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(30000),
     });
   } catch (e) {
-    throw new Error(e.name === 'TimeoutError' ? 'Gemini tardó demasiado. Inténtalo de nuevo.' : 'No pude conectar con Gemini. Revisa la conexión.');
+    if (e.name === 'TimeoutError') throw Object.assign(new Error('Gemini tardó demasiado. Inténtalo de nuevo.'), { status: 504, reason: 'sin respuesta en 30 s' });
+    throw new Error('No pude conectar con Gemini. Revisa la conexión.');
   }
-  if (!res.ok) throw Object.assign(new Error(geminiError(res.status, await res.text().catch(() => ''))), { status: res.status });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw Object.assign(new Error(geminiError(res.status, text)), { status: res.status, reason: geminiReason(text) });
+  }
   try {
     return await res.json();
   } catch {
@@ -356,13 +360,16 @@ function directPhoto(review, result) {
     let image;
     try {
       image = await getImage();
-      const reply = await withFallback(model => gemini('interactions', key, geminiBody(image, model)), ms => {
+      const reply = await withFallback((model, classic) => (classic
+        ? gemini(`models/${model}:generateContent`, key, geminiClassicBody(image))
+        : gemini('interactions', key, geminiBody(image, model))), ms => {
         status.textContent = 'Gemini está ocupado. Reintentando…';
         return new Promise(r => setTimeout(r, ms));
       });
       review(parseGemini(reply));
     } catch (e) {
       result.replaceChildren(h('p', { role: 'alert' }, e.message),
+        e.details ? h('p', { class: 'muted' }, `Detalle (versión ${VERSION}): ${e.details.join(' · ')}`) : '',
         image ? button('Reintentar con la misma foto', () => analyze(() => image)) : '', h('p'));
     }
     buttons.forEach(b => { b.disabled = false; });
@@ -587,7 +594,7 @@ function viewSettings() {
   field('Sexo (para la fórmula)', sex), field('Año de nacimiento', birth), field('Altura (cm)', height), field('Peso (kg)', weight),
   field('Actividad', activity), field('Déficit', deficit),
   h('button', { type: 'submit', class: 'primary' }, ready ? 'Guardar cambios' : 'Calcular mi objetivo'))),
-  ready ? geminiCard() : '', backupCard());
+  ready ? geminiCard() : '', backupCard(), h('p', { class: 'muted' }, `Versión ${VERSION}`));
 }
 
 function geminiCard() {
@@ -721,4 +728,11 @@ try {
 if (state) show('hoy');
 
 navigator.storage?.persist?.().catch(() => {});
+// Al llegar una versión nueva: recargar si la app se acaba de abrir; si no, avisar para no perder lo escrito.
+if (navigator.serviceWorker?.controller) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (current === 'hoy' && performance.now() < 10000) location.reload();
+    else toast('Hay una versión nueva.', { label: 'Actualizar', run: () => location.reload() });
+  }, { once: true });
+}
 navigator.serviceWorker?.register('./sw.js').catch(() => {});

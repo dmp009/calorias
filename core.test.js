@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION } from './core.js';
 import { FOODS } from './foods.js';
 
 test('números y fechas', () => {
@@ -119,6 +120,11 @@ test('foto con Gemini', () => {
   assert.throws(() => parseGemini(reply('{"alimentos": []}')), /No reconozco comida/);
   assert.throws(() => parseGemini(reply('[{"alimento":"Arroz","gramos":0,"kcal":1,"proteina":0}]')));
   assert.throws(() => parseGemini({}), /ningún resultado/);
+  const classic = text => ({ candidates: [{ content: { parts: [{ text: 'pienso [1]', thought: true }, { text }] } }] });
+  assert.equal(parseGemini(classic('```json\n[{"alimento":"Pan","gramos":50,"kcal":130,"proteina":4}]\n```'))[0].kcal100, 260);
+  assert.throws(() => parseGemini(classic('```json\n[]\n```')), /No reconozco comida/);
+  assert.equal(geminiReason('{"error":{"code":"service_unavailable","message":"high demand"}}'), 'high demand');
+  assert.equal(geminiReason('<html>'), '');
   assert.match(geminiError(400, '"reason": "API_KEY_INVALID"'), /clave/);
   assert.match(geminiError(429), /límite/);
   assert.match(geminiError(503), /saturado/);
@@ -128,19 +134,24 @@ test('foto con Gemini', () => {
 test('reintentos de Gemini', async () => {
   const run = async statuses => {
     const used = [];
-    const result = withFallback(async model => {
-      used.push(model);
+    const result = withFallback(async (model, classic) => {
+      used.push(classic ? 'clásica' : model);
       const status = statuses[used.length - 1];
-      if (status) throw Object.assign(new Error('fallo'), { status });
+      if (status) throw Object.assign(new Error(`fallo ${status}`), { status, reason: 'motivo' });
       return 'ok';
-    }, async () => {}).catch(e => e.message);
+    }, async () => {}).catch(e => [e.message, e.details.length, e.details[0]]);
     return [await result, used];
   };
   const [a, b, c] = GEMINI_MODELS;
   assert.deepEqual(await run([]), ['ok', [a]]);
-  assert.deepEqual(await run([503]), ['ok', [a, a]]);
-  assert.deepEqual(await run([503, 503]), ['ok', [a, a, b]]);
-  assert.deepEqual(await run([429]), ['ok', [a, b]]);
-  assert.deepEqual(await run([503, 503, 503, 503]), ['fallo (503, 503, 503, 503)', [a, a, b, c]]);
-  assert.deepEqual(await run([401]), ['fallo', [a]]);
+  assert.deepEqual(await run([503]), ['ok', [a, b]]);
+  assert.deepEqual(await run([429, 404]), ['ok', [a, b, c]]);
+  assert.deepEqual(await run([503, 500, 503]), ['ok', [a, b, c, 'clásica']]);
+  assert.deepEqual(await run([503, 503, 503, 503]), [['fallo 503', 4, `${a}: 503 motivo`], [a, b, c, 'clásica']]);
+  assert.deepEqual(await run([401]), [['fallo 401', 1, `${a}: 401 motivo`], [a]]);
+  assert.deepEqual((await run([503, 400]))[0].slice(0, 2), ['fallo 400', 2]);
+});
+
+test('la versión visible coincide con la caché', () => {
+  assert.match(readFileSync(new URL('./sw.js', import.meta.url), 'utf8'), new RegExp(`'calorias-v${VERSION}'`));
 });
