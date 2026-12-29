@@ -115,12 +115,41 @@ function show(name) {
 
 /* ---------- Hoy ---------- */
 
+const svgEl = (tag, attrs, text) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text) n.textContent = text;
+  return n;
+};
+
+// El texto del centro va aparte del anillo para que el lector de pantalla lo lea.
+function ring(left, pct) {
+  const circle = (cls, attrs = {}) => svgEl('circle', { class: cls, cx: 60, cy: 60, r: 52, ...attrs });
+  const svg = svgEl('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' });
+  svg.append(circle('track'));
+  if (pct) svg.append(circle('fill', { pathLength: 100, 'stroke-dasharray': `${pct} 100`, transform: 'rotate(-90 60 60)' }));
+  return h('div', { class: 'ring' },
+    h('div', { role: 'progressbar', 'aria-label': 'Calorías consumidas', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, svg),
+    h('div', { class: 'center' }, left >= 0 ? [h('div', { class: 'big' }, fmt(left)), h('p', {}, 'kcal restantes')]
+      : [h('p', {}, 'Te has pasado por'), h('div', { class: 'big' }, fmt(-left)), h('p', {}, 'kcal')]));
+}
+
+function macroCard(key, label, grams, goalGrams) {
+  const pct = grams === null || !goalGrams ? 0 : Math.min(100, Math.round(grams / goalGrams * 100));
+  return h('section', { class: `card macro ${key}` }, h('h2', {}, label),
+    h('p', { class: 'value' }, grams === null ? 'sin dato' : `${fmt(grams)} g`),
+    h('p', { class: 'muted' }, `de ${fmt(goalGrams)} g`),
+    h('div', { class: 'bar', 'aria-hidden': 'true' }, h('div', { style: `width:${pct}%` })));
+}
+
 function viewToday() {
   const date = day();
   const entries = state.entries.filter(e => e.date === date);
   const t = goal(), sum = totals(entries);
   const left = Math.round(t.kcal - sum.kcal);
   const pct = Math.min(100, Math.round(sum.kcal / t.kcal * 100));
+  // Si ningún alimento del día tiene el dato, es "sin dato" y no 0.
+  const known = (key, grams) => entries.length && entries.every(e => e[key] === undefined) ? null : grams;
   const move = n => {
     const d = addDays(day(), n);
     selectedDay = d >= localDate() ? null : d;
@@ -132,14 +161,16 @@ function viewToday() {
       button('‹', () => move(-1), { 'aria-label': 'Día anterior' }),
       h('h1', {}, dateLabel(date)),
       button('›', () => move(1), { 'aria-label': 'Día siguiente', disabled: date >= localDate() })),
-    h('section', { class: 'card hero' },
-      left >= 0 ? [h('div', { class: 'big' }, fmt(left)), h('p', {}, 'kcal restantes')]
-        : [h('p', {}, 'Te has pasado por'), h('div', { class: 'big' }, fmt(-left)), h('p', {}, 'kcal')],
-      h('div', { class: 'bar', role: 'progressbar', 'aria-label': 'Calorías consumidas', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct },
-        h('div', { style: `width:${pct}%` })),
-      h('p', { class: 'muted' }, `${fmt(sum.kcal)} de ${fmt(t.kcal)} kcal`),
-      h('p', {}, `Proteína: ${fmt(sum.protein)} de ${fmt(t.protein)} g`)),
+    h('section', { class: 'card hero' }, ring(left, pct),
+      h('p', { class: 'muted' }, `${fmt(sum.kcal)} de ${fmt(t.kcal)} kcal`)),
+    h('div', { class: 'macros' },
+      macroCard('carbs', 'Carbohidratos', known('carbs100', sum.carbs), t.carbs),
+      macroCard('protein', 'Proteína', sum.protein, t.protein),
+      macroCard('fat', 'Grasa', known('fat100', sum.fat), t.fat)),
   );
+  if (sum.missing) {
+    view.append(h('p', { class: 'muted' }, `Carbohidratos y grasa: faltan en ${sum.missing} ${sum.missing === 1 ? 'alimento' : 'alimentos'}.`));
+  }
   if (backupDue()) {
     view.append(h('section', { class: 'card notice' },
       h('p', {}, 'Hace más de 30 días que no guardas una copia de tus datos.'),
@@ -487,23 +518,16 @@ function viewMeals() {
 /* ---------- Progreso ---------- */
 
 function weightChart(points, today) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const el = (tag, attrs, text) => {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    if (text) n.textContent = text;
-    return n;
-  };
   const kgs = points.map(p => p.kg);
   const min = Math.min(...kgs) - 0.5, max = Math.max(...kgs) + 0.5;
   const x = d => 40 + (29 - daysBetween(d, today)) * (290 / 29);
   const y = kg => 10 + (max - kg) / (max - min) * 120;
-  const svg = el('svg', { viewBox: '0 0 340 160', role: 'img', 'aria-label': `Peso de los últimos 30 días: de ${nf1.format(kgs[0])} a ${nf1.format(kgs.at(-1))} kg` });
+  const svg = svgEl('svg', { viewBox: '0 0 340 160', role: 'img', 'aria-label': `Peso de los últimos 30 días: de ${nf1.format(kgs[0])} a ${nf1.format(kgs.at(-1))} kg` });
   svg.append(
-    el('text', { x: 0, y: 14 }, nf1.format(max)), el('text', { x: 0, y: 134 }, nf1.format(min)),
-    el('text', { x: 40, y: 156 }, 'Hace 30 días'), el('text', { x: 330, y: 156, 'text-anchor': 'end' }, 'Hoy'),
-    el('polyline', { points: points.map(p => `${x(p.date)},${y(p.kg)}`).join(' ') }),
-    ...points.map(p => el('circle', { cx: x(p.date), cy: y(p.kg), r: 3 })));
+    svgEl('text', { x: 0, y: 14 }, nf1.format(max)), svgEl('text', { x: 0, y: 134 }, nf1.format(min)),
+    svgEl('text', { x: 40, y: 156 }, 'Hace 30 días'), svgEl('text', { x: 330, y: 156, 'text-anchor': 'end' }, 'Hoy'),
+    svgEl('polyline', { points: points.map(p => `${x(p.date)},${y(p.kg)}`).join(' ') }),
+    ...points.map(p => svgEl('circle', { cx: x(p.date), cy: y(p.kg), r: 3 })));
   return svg;
 }
 
