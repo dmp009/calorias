@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 8;
+export const VERSION = 9;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -47,6 +47,57 @@ export function totals(items) {
     fat: t.fat + i.grams * (i.fat100 ?? 0) / 100,
     missing: t.missing + (i.carbs100 === undefined || i.fat100 === undefined ? 1 : 0),
   }), { kcal: 0, protein: 0, carbs: 0, fat: 0, missing: 0 });
+}
+
+const SHARE = { desayuno: 0.25, almuerzo: 0.35, snack: 0.1, cena: 0.3 };   // en orden del día
+const clamp = (x, min, max) => Math.min(max, Math.max(min, x));
+
+// Calorías y proteína para una comida. `now` es el momento actual del día, o null si el día ya pasó.
+export function mealBudget(goal, entries, meal, now) {
+  const sum = totals(entries), left = goal.kcal - sum.kcal;
+  const order = Object.keys(SHARE);
+  const pending = order.filter((m, i) => m === meal || (i >= order.indexOf(now) && !entries.some(e => e.meal === m)));
+  const part = SHARE[meal] / pending.reduce((s, m) => s + SHARE[m], 0);
+  const usual = goal.kcal * SHARE[meal], raw = left * part;
+  return {
+    kcal: Math.round(clamp(raw, 0.6 * usual, 1.25 * usual)),
+    protein: Math.max(0, goal.protein - sum.protein) * part,
+    left: Math.round(left),
+    low: raw < 0.6 * usual,
+  };
+}
+
+// Ajusta las porciones de una idea a `kcal`; lo que va por unidades se queda entero.
+export function scaleIdea(idea, kcal, foods) {
+  const base = idea.items.map(([name, grams, unit]) => ({ ...foods.find(f => f.name === name), grams, unit }));
+  const factor = (want, list) => clamp(want / totals(list).kcal, 0.4, 1.6);
+  const k = factor(kcal, base);
+  const fit = round => {
+    const whole = base.map(i => i.unit ? { ...i, grams: i.unit * Math.max(1, round(i.grams * k / i.unit)) } : i);
+    const k2 = factor(kcal - totals(whole.filter(i => i.unit)).kcal, base.filter(i => !i.unit));
+    return whole.map(i => {
+      const step = i.grams <= 20 ? 1 : 5;
+      return i.unit ? i : { ...i, grams: step * Math.max(1, Math.round(i.grams * k2 / step)) };
+    });
+  };
+  // El resto no siempre compensa una unidad de más o de menos: gana el redondeo que más se acerca.
+  const miss = items => Math.abs(totals(items).kcal - kcal);
+  const best = [Math.round, Math.floor, Math.ceil].map(fit).reduce((a, b) => miss(b) < miss(a) ? b : a);
+  return { name: idea.name, items: best.map(pickItem) };
+}
+
+// Todas las ideas de un momento: primero las que más proteína aportan sin alejarse de las calorías.
+export function pickIdeas(ideas, meal, budget, foods, date) {
+  const list = ideas.filter(i => i.meal === meal);
+  const start = Date.parse(date) / 864e5 % list.length;   // cada día empieza por una distinta
+  const score = ({ items }) => {
+    const { kcal, protein } = totals(items);
+    return Math.round(10 * (budget.protein ? Math.min(1, protein / budget.protein) : 1)) / 10 -
+      (Math.abs(kcal - budget.kcal) > 0.15 * budget.kcal ? 0.5 : 0);
+  };
+  return [...list.slice(start), ...list.slice(0, start)]
+    .map(i => scaleIdea(i, budget.kcal, foods))
+    .sort((a, b) => score(b) - score(a));
 }
 
 // Compara la media de los últimos 7 días con la de los 7 anteriores.

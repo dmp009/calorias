@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
+  mealBudget, scaleIdea, pickIdeas } from './core.js';
 import { FOODS } from './foods.js';
+import { IDEAS } from './ideas.js';
 
 test('números y fechas', () => {
   assert.equal(parseNum('72,5'), 72.5); assert.equal(parseNum('1.200'), 1200); assert.equal(parseNum('0,125'), 0.125); assert.equal(parseNum(''), null); assert.equal(parseNum('abc'), null);
@@ -231,4 +233,82 @@ test('la versión visible coincide con la caché', () => {
 test('batidos y malteadas avisan aunque no nombren la leche', () => {
   for (const n of ['Batido de fresa', 'Malteada de vainilla', 'Milkshake de chocolate', 'Torta tres leches']) assert.equal(hasMilk(n), true, n);
   for (const n of ['Huevo batido', 'Batido de plátano con leche de avena', 'Batido vegetal de mango', 'Batido sin lactosa', 'Latte de soya', 'Capuchino de avena', 'Capuchino sin leche', 'Galletas sin leche']) assert.equal(hasMilk(n), false, n);
+});
+
+const GOAL = { kcal: 2000, protein: 120 };
+const eaten = (meal, kcal) => ({ meal, grams: 100, kcal100: kcal, protein100: 0 });
+const MOMENTS = ['desayuno', 'almuerzo', 'cena'];
+
+test('presupuesto de cada comida', () => {
+  const at = (entries, meal, now) => mealBudget(GOAL, entries, meal, now);
+  assert.deepEqual(MOMENTS.map(m => at([], m, 'desayuno').kcal), [500, 700, 600]);
+  assert.equal(at([], 'almuerzo', 'desayuno').low, false);
+  assert.ok(Math.abs(at([], 'almuerzo', 'desayuno').protein - 42) < 1e-9);
+  assert.equal(at([eaten('desayuno', 800)], 'almuerzo', 'almuerzo').kcal, Math.round(1200 * 0.35 / 0.75));
+  assert.equal(at([], 'cena', 'cena').kcal, 750);
+  const full = at([eaten('desayuno', 900), eaten('almuerzo', 1000)], 'cena', 'cena');
+  assert.equal(full.kcal, 360); assert.equal(full.low, true); assert.equal(full.left, 100);
+  const over = at([eaten('desayuno', 1300), eaten('almuerzo', 1000)], 'cena', 'cena');
+  assert.equal(over.left, -300); assert.equal(over.kcal, 360); assert.equal(over.low, true);
+  const again = at([eaten('almuerzo', 700)], 'almuerzo', 'almuerzo').kcal;
+  assert.ok(Number.isFinite(again) && again > 0);
+  assert.equal(at([], 'cena', null).kcal, 600);
+});
+
+test('datos de las ideas', () => {
+  for (const m of MOMENTS) assert.equal(IDEAS.filter(i => i.meal === m).length, 12, m);
+  assert.equal(new Set(IDEAS.map(i => i.name)).size, IDEAS.length);
+  for (const idea of IDEAS) {
+    assert.equal(hasMilk(idea.name), false, idea.name);
+    for (const [name] of idea.items) {
+      assert.ok(FOODS.some(f => f.name === name), name);
+      assert.equal(hasMilk(name), false, name);
+    }
+  }
+});
+
+test('ideas escaladas al objetivo', () => {
+  const bad = [];
+  for (let kcal = 1200; kcal <= 3000; kcal += 100) {
+    for (const idea of IDEAS) {
+      const want = mealBudget({ kcal, protein: 120 }, [], idea.meal, 'desayuno').kcal;
+      const { name, items } = scaleIdea(idea, want, FOODS);
+      assert.equal(name, idea.name);
+      const got = totals(items).kcal;
+      if (Math.abs(got - want) > 0.2 * want) bad.push(`${kcal} ${name}: ${Math.round(got)} de ${want}`);
+      items.forEach((item, n) => {
+        const unit = idea.items[n][2];
+        assert.ok(item.grams > 0, name);
+        if (unit) assert.equal(item.grams % unit, 0, name);
+      });
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('con el día pasado las ideas son ligeras de verdad', () => {
+  for (const kcal of [1200, 1600, 2000, 2600]) for (const m of MOMENTS) {
+    const budget = mealBudget({ kcal, protein: 120 }, [eaten('snack', kcal + 500)], m, m);
+    for (const { name, items } of pickIdeas(IDEAS, m, budget, FOODS, '2026-12-29').slice(0, 3)) {
+      const got = totals(items).kcal;
+      assert.ok(got <= budget.kcal * 1.2, `${kcal} ${name}: ${Math.round(got)} de ${budget.kcal}`);
+    }
+  }
+});
+
+test('orden de las ideas', () => {
+  const before = structuredClone(IDEAS);
+  const budget = { kcal: 600, protein: 0 };
+  for (const m of MOMENTS) {
+    const today = pickIdeas(IDEAS, m, budget, FOODS, '2026-12-29');
+    assert.equal(today.length, 12);
+    assert.notEqual(today[0].name, pickIdeas(IDEAS, m, budget, FOODS, '2026-12-30')[0].name, m);
+    const rich = pickIdeas(IDEAS, m, { kcal: 600, protein: 200 }, FOODS, '2026-12-29');
+    assert.ok(totals(rich[0].items).protein >= totals(rich.at(-1).items).protein, m);
+  }
+  assert.deepEqual(IDEAS, before);
+});
+
+test('la app sin conexión incluye las ideas', () => {
+  assert.match(readFileSync(new URL('./sw.js', import.meta.url), 'utf8'), /'\.\/ideas\.js'/);
 });

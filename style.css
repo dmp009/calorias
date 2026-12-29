@@ -11,6 +11,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 sys
 main { max-width: 34rem; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom)); }
 h1 { font-size: 1.4rem; margin: 8px 0 12px; }
 h2 { font-size: 1.05rem; margin: 0 0 8px; }
+h2[tabindex] { scroll-margin-top: calc(24px + env(safe-area-inset-top)); }
 p { margin: 6px 0; }
 .muted { color: var(--muted); font-size: .9rem; }
 .warn { display: block; font-size: .9rem; font-weight: 600; white-space: normal; }

@@ -1,6 +1,6 @@
 // Al cambiar cualquier archivo de la app, subir la versión.
-const CACHE = 'calorias-v8';
-const FILES = ['./', './index.html', './style.css', './app.js', './core.js', './foods.js', './manifest.webmanifest',
+const CACHE = 'calorias-v9';
+const FILES = ['./', './index.html', './style.css', './app.js', './core.js', './foods.js', './ideas.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {

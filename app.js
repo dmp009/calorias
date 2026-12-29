@@ -1,13 +1,15 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
-  pickItem, hasMilk, forecast,
+  pickItem, hasMilk, forecast, mealBudget, pickIdeas,
 } from './core.js';
 import { FOODS } from './foods.js';
+import { IDEAS } from './ideas.js';
 
 const EXPORT_KEY = 'calorias.exported';
 const GEMINI_KEY = 'calorias.gemini';   // aparte del estado: así nunca entra en las copias
 const MEAL_NAMES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena', snack: 'Snack' };
+const THIS_MEAL = { desayuno: 'este desayuno', almuerzo: 'este almuerzo', cena: 'esta cena' };
 const REASONS = {
   menor: 'Eres menor de 18: te muestro mantenimiento. Consulta con un profesional antes de hacer déficit.',
   imc: 'Tu peso ya es bajo para tu altura: no aplico déficit. Consulta con un profesional.',
@@ -27,6 +29,8 @@ let selectedDay = null;   // null = hoy, aunque pase la medianoche
 let current = 'hoy';
 let shownDate = localDate();
 let addMode = 'buscar';
+let mealsMode = 'ideas';
+let ideaMeal = null;   // null = según la hora
 const day = () => selectedDay ?? localDate();
 
 /* ---------- utilidades de pantalla: todo texto entra como nodo de texto ---------- */
@@ -181,7 +185,9 @@ function viewToday() {
     const list = entries.filter(e => e.meal === meal);
     if (list.length) view.append(mealGroup(meal, list));
   }
-  view.append(button('Añadir comida', () => show('anadir'), { class: 'primary grow' }));
+  view.append(h('div', { class: 'row' },
+    button('Añadir comida', () => show('anadir'), { class: 'primary grow' }),
+    button('¿Qué como?', () => { mealsMode = 'ideas'; ideaMeal = null; show('comidas'); })));
 }
 
 function mealGroup(meal, list) {
@@ -489,17 +495,94 @@ function addPhoto(body, meal) {
     field('Respuesta de Claude', paste), button('Leer respuesta', read, { class: 'primary' })));
 }
 
-/* ---------- Mis comidas ---------- */
+/* ---------- Comidas: ideas y mis comidas ---------- */
 
 function viewMeals() {
-  view.append(h('h1', {}, 'Mis comidas'));
+  const body = h('div');
+  const modes = { ideas: ['Ideas', mealIdeas], mias: ['Mis comidas', savedMeals] };
+  const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Tipo de comidas' });
+  const open = key => {
+    mealsMode = key;
+    tabs.replaceChildren(...Object.entries(modes).map(([k, [label]]) =>
+      button(label, () => open(k), { class: 'grow', 'aria-pressed': String(k === key) })));
+    body.replaceChildren();
+    modes[key][1](body);
+  };
+  view.append(h('h1', {}, 'Comidas'), tabs, h('p'), body);
+  open(mealsMode);
+}
+
+function mealIdeas(body) {
+  const date = day();
+  const now = date === localDate() ? defaultMeal() : null;
+  const hourly = defaultMeal();
+  const meal = ideaMeal ?? (hourly === 'snack' ? 'cena' : hourly);
+  const entries = state.entries.filter(e => e.date === date);
+  const budget = mealBudget(goal(), entries, meal, now);
+  const ideas = pickIdeas(IDEAS, meal, budget, FOODS, date);
+  const list = h('div');
+  let start = 0;
+  const draw = () => list.replaceChildren(...[0, 1, 2].map(i => ideaCard(ideas[(start + i) % ideas.length], meal)));
+  draw();
+
+  body.append(...[
+    h('div', { class: 'row', role: 'group', 'aria-label': 'Momento del día' }, Object.keys(THIS_MEAL).map(m =>
+      button(MEAL_NAMES[m], () => { ideaMeal = m; body.replaceChildren(); mealIdeas(body); body.querySelector('[aria-pressed=true]').focus(); }, { class: 'grow', 'aria-pressed': String(m === meal) }))),
+    h('p', {}, `Para ${THIS_MEAL[meal]}: unas ${fmt(budget.kcal)} kcal`),
+    !now && h('p', { class: 'muted' }, `Se añadirá a: ${dateLabel(date)}`),
+    (budget.left <= 0 || budget.low) && h('section', { class: 'card notice' }, h('p', {}, budget.left <= 0
+      ? 'Ya llegaste a tu objetivo de este día. Si tienes hambre, estas son opciones ligeras; no hace falta saltarse la comida.'
+      : `Te quedan unas ${fmt(budget.left)} kcal. Te muestro opciones ligeras; no hace falta saltarse la comida.`)),
+    entries.some(e => e.meal === meal) && h('p', { class: 'muted' }, `Ya registraste ${THIS_MEAL[meal]}: lo que añadas se sumará.`),
+    list,
+    h('div', { class: 'row' }, button('Ver otras', () => {
+      start = (start + 3) % ideas.length;
+      draw();
+      const title = list.querySelector('h2');
+      title.scrollIntoView({ block: 'start' });
+      title.focus({ preventScroll: true });
+    }, { class: 'grow' })),
+    h('p', { class: 'muted' }, 'Porciones aproximadas, con el peso ya cocinado salvo que el nombre diga lo contrario. Datos de USDA FoodData Central.'),
+  ].filter(Boolean));
+}
+
+function ideaCard(idea, meal) {
+  const base = IDEAS.find(i => i.name === idea.name).items;
+  const inputs = idea.items.map(i => numberInput(dec(i.grams)));
+  const items = () => idea.items.map((i, n) => ({ ...i, grams: parseNum(inputs[n].value) }));
+  const summary = h('p', { 'aria-live': 'polite' }), portions = h('p', { class: 'muted' });
+  const update = () => {
+    const now = items().map(i => ({ ...i, grams: i.grams > 0 ? i.grams : 0 }));
+    const t = totals(now);
+    portions.textContent = now.map((i, n) => {
+      const unit = base[n][2], count = i.grams / unit;
+      return `${i.name} ${dec(i.grams)} g` + (count > 0 && Number.isInteger(count) ? ` (${count} ${count === 1 ? 'unidad' : 'unidades'})` : '');
+    }).join(' · ');
+    summary.textContent = `${fmt(t.kcal)} kcal · P ${fmt(t.protein)} g · C ${fmt(t.carbs)} g · G ${fmt(t.fat)} g`;
+  };
+  for (const input of inputs) input.addEventListener('input', update);
+  update();
+  const fields = h('div', { hidden: true }, idea.items.map((i, n) => field(`${i.name}: gramos`, inputs[n])));
+  const edit = button('Cambiar gramos', () => {
+    fields.hidden = !fields.hidden;
+    edit.setAttribute('aria-expanded', String(!fields.hidden));
+  }, { 'aria-expanded': 'false', 'aria-label': `Cambiar gramos: ${idea.name}` });
+  return card(form(() => {
+    const chosen = items();
+    if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
+    if (addEntries(chosen, meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) show('hoy');
+  }, h('h2', { tabindex: '-1' }, idea.name), summary, portions, fields,
+  h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary', 'aria-label': `Añadir: ${idea.name}` }, 'Añadir'), edit)));
+}
+
+function savedMeals(body) {
   if (!state.meals.length) {
-    view.append(h('p', { class: 'muted' }, 'Guarda una comida desde Hoy con «Guardar como comida» y podrás repetirla aquí.'));
+    body.append(h('p', { class: 'muted' }, 'Guarda una comida desde Hoy con «Guardar como comida» y podrás repetirla aquí.'));
   }
   for (const saved of state.meals) {
     const meal = mealSelect();
     const inputs = saved.items.map(i => numberInput(dec(i.grams)));
-    view.append(card(h('h2', {}, saved.name), h('p', { class: 'muted' }, `${fmt(totals(saved.items).kcal)} kcal`),
+    body.append(card(h('h2', {}, saved.name), h('p', { class: 'muted' }, `${fmt(totals(saved.items).kcal)} kcal`),
       form(() => {
         const items = saved.items.map((i, n) => ({ ...i, grams: parseNum(inputs[n].value) }));
         if (items.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
@@ -773,6 +856,7 @@ nav.addEventListener('click', e => {
   const name = e.target.dataset.view;
   if (!name) return;
   if (name === 'hoy') selectedDay = null;
+  ideaMeal = null;
   show(name);
 });
 document.addEventListener('visibilitychange', () => {
