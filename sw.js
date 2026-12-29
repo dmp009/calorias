@@ -1,5 +1,5 @@
 // Al cambiar cualquier archivo de la app, subir la versión.
-const CACHE = 'calorias-v7';
+const CACHE = 'calorias-v8';
 const FILES = ['./', './index.html', './style.css', './app.js', './core.js', './foods.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 

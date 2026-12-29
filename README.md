@@ -4,6 +4,7 @@ App web instalable para registrar calorías y seguir un déficit calórico, sin 
 
 - Instalar en iPhone: abre la página en Safari → Compartir → Añadir a pantalla de inicio.
 - Foto directa (opcional): añade en Ajustes tu propia clave de la API de Gemini. Se guarda solo en tu dispositivo; las fotos se envían a Google.
+- Hoy muestra carbohidratos, proteína y grasa, avisa de la leche con lactosa (se puede apagar) y, con un peso meta, Progreso estima cuándo llegarías.
 - Pruebas: `npm test`
 - Regenerar alimentos: `python3 -I scripts/build_foods.py RUTA_AL_ZIP_DE_USDA_SR_LEGACY`
 
