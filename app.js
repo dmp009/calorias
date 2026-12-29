@@ -169,7 +169,8 @@ function mealGroup(meal, list) {
   return card(
     h('div', { class: 'row between' }, h('h2', {}, MEAL_NAMES[meal]), h('span', { class: 'muted' }, `${fmt(totals(list).kcal)} kcal`)),
     h('ul', {}, list.map(entryRow)),
-    button('Guardar como comida', openSave),
+    h('div', { class: 'row' }, button('Guardar como comida', openSave),
+      button('Borrar todo', () => removeEntries(list, `${MEAL_NAMES[meal]}: todo borrado.`), { 'aria-label': `Borrar todo: ${MEAL_NAMES[meal]}` })),
     saveBox);
 }
 
@@ -184,7 +185,7 @@ function entryRow(entry) {
       if (commit(s => { s.entries.find(e => e.id === entry.id).grams = g; })) show('hoy');
     }, field('Gramos', grams), h('div', { class: 'row' },
       h('button', { type: 'submit', class: 'primary' }, 'Guardar'),
-      button('Borrar', () => removeEntry(entry)))));
+      button('Borrar', () => removeEntries([entry], 'Registro borrado.')))));
   }, { class: 'item' });
   row.append(h('span', {}, entry.name, h('br'), h('span', { class: 'muted' }, `${nf1.format(entry.grams)} g`)),
     h('span', {}, `${fmt(itemKcal(entry))} kcal`));
@@ -192,11 +193,14 @@ function entryRow(entry) {
   return li;
 }
 
-function removeEntry(entry) {
-  const index = state.entries.findIndex(e => e.id === entry.id);
-  if (!commit(s => s.entries.splice(index, 1))) return;
+function removeEntries(list, message) {
+  const ids = new Set(list.map(e => e.id));
+  const removed = state.entries.map((entry, index) => ({ entry, index })).filter(r => ids.has(r.entry.id));
+  if (!commit(s => { s.entries = s.entries.filter(e => !ids.has(e.id)); })) return;
   show('hoy');
-  toast('Registro borrado.', { label: 'Deshacer', run: () => { if (commit(s => s.entries.splice(index, 0, entry))) show(current); } });
+  toast(message, { label: 'Deshacer', run: () => {
+    if (commit(s => removed.forEach(r => s.entries.splice(r.index, 0, r.entry)))) show(current);
+  } });
 }
 
 /* ---------- Añadir ---------- */

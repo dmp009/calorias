@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 5;
+export const VERSION = 6;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
