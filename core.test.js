@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError } from './core.js';
+  searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS } from './core.js';
 import { FOODS } from './foods.js';
 
 test('números y fechas', () => {
@@ -109,18 +109,38 @@ test('envasado con tres decimales no se lee como miles', () => {
 });
 
 test('foto con Gemini', () => {
-  const body = geminiBody('QUJD');
+  const body = geminiBody('QUJD', GEMINI_MODELS[0]);
   assert.equal(body.store, false);
   assert.deepEqual(body.input[0], { type: 'image', data: 'QUJD', mime_type: 'image/jpeg' });
   const reply = text => ({ steps: [{ type: 'user_input', content: [{ type: 'text', text: 'no usar' }] }, { type: 'thought' },
     { type: 'model_output', content: [{ type: 'text', text }] }] });
-  assert.deepEqual(parseGemini(reply('[{"alimento":"Arroz","gramos":200,"kcal":260,"proteina":5}]')),
+  assert.deepEqual(parseGemini(reply('{"alimentos":[{"alimento":"Arroz","gramos":200,"kcal":260,"proteina":5}]}')),
     [{ name: 'Arroz', grams: 200, kcal100: 130, protein100: 2.5 }]);
-  assert.throws(() => parseGemini(reply('[]')), /No reconozco comida/);
+  assert.throws(() => parseGemini(reply('{"alimentos": []}')), /No reconozco comida/);
   assert.throws(() => parseGemini(reply('[{"alimento":"Arroz","gramos":0,"kcal":1,"proteina":0}]')));
   assert.throws(() => parseGemini({}), /ningún resultado/);
   assert.match(geminiError(400, '"reason": "API_KEY_INVALID"'), /clave/);
   assert.match(geminiError(429), /límite/);
   assert.match(geminiError(503), /saturado/);
   assert.match(geminiError(400), /error 400/);
+});
+
+test('reintentos de Gemini', async () => {
+  const run = async statuses => {
+    const used = [];
+    const result = withFallback(async model => {
+      used.push(model);
+      const status = statuses[used.length - 1];
+      if (status) throw Object.assign(new Error('fallo'), { status });
+      return 'ok';
+    }, async () => {}).catch(e => e.message);
+    return [await result, used];
+  };
+  const [a, b, c] = GEMINI_MODELS;
+  assert.deepEqual(await run([]), ['ok', [a]]);
+  assert.deepEqual(await run([503]), ['ok', [a, a]]);
+  assert.deepEqual(await run([503, 503]), ['ok', [a, a, b]]);
+  assert.deepEqual(await run([429]), ['ok', [a, b]]);
+  assert.deepEqual(await run([503, 503, 503, 503]), ['fallo (503, 503, 503, 503)', [a, a, b, c]]);
+  assert.deepEqual(await run([401]), ['fallo', [a]]);
 });

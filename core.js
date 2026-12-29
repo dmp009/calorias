@@ -128,7 +128,9 @@ export function fromOFF(hit) {
   };
 }
 
-export const CLAUDE_PROMPT = `Analiza la foto de mi comida. Identifica cada alimento, incluidos aceites y salsas probables, y estima los gramos, las calorías totales y la proteína total de esa cantidad. Si es una etiqueta nutricional, usa sus datos y una porción. Responde solo con JSON, sin más texto, con este formato:
+const ANALYZE = 'Analiza la foto de mi comida. Identifica cada alimento, incluidos aceites y salsas probables, y estima los gramos, las calorías totales y la proteína total de esa cantidad. Si es una etiqueta nutricional, usa sus datos y una porción.';
+
+export const CLAUDE_PROMPT = `${ANALYZE} Responde solo con JSON, sin más texto, con este formato:
 [{"alimento":"Arroz blanco cocido","gramos":180,"kcal":234,"proteina":5}]`;
 
 function findArray(text) {
@@ -154,28 +156,35 @@ export function parseClaude(text) {
   });
 }
 
-export const GEMINI_MODEL = 'gemini-3.8-flash';
+// Por orden de preferencia; los siguientes cubren al primero cuando está saturado o sin cuota.
+export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 
-export function geminiBody(imageBase64) {
+export function geminiBody(imageBase64, model) {
   return {
-    model: GEMINI_MODEL,
+    model,
     store: false,
     input: [
       { type: 'image', data: imageBase64, mime_type: 'image/jpeg' },
-      { type: 'text', text: `${CLAUDE_PROMPT}\nEscribe los nombres en español. Si no hay comida ni etiqueta, responde [].` },
+      { type: 'text', text: `${ANALYZE} Escribe los nombres en español. Si no hay comida ni etiqueta, deja la lista vacía.` },
     ],
     response_format: {
       type: 'text',
       mime_type: 'application/json',
       schema: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            alimento: { type: 'string' }, gramos: { type: 'number' }, kcal: { type: 'number' }, proteina: { type: 'number' },
+        type: 'object',
+        properties: {
+          alimentos: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                alimento: { type: 'string' }, gramos: { type: 'number' }, kcal: { type: 'number' }, proteina: { type: 'number' },
+              },
+              required: ['alimento', 'gramos', 'kcal', 'proteina'],
+            },
           },
-          required: ['alimento', 'gramos', 'kcal', 'proteina'],
         },
+        required: ['alimentos'],
       },
     },
   };
@@ -185,8 +194,26 @@ export function parseGemini(response) {
   const text = (response?.steps ?? []).filter(s => s.type === 'model_output')
     .flatMap(s => s.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('');
   if (!text) throw new Error('Gemini no devolvió ningún resultado. Prueba con otra foto.');
-  if (/^\s*\[\s*\]\s*$/.test(text)) throw new Error('No reconozco comida en la foto. Prueba con más luz o más cerca.');
+  if (/"alimentos"\s*:\s*\[\s*\]/.test(text)) throw new Error('No reconozco comida en la foto. Prueba con más luz o más cerca.');
   return parseClaude(text);
+}
+
+// Prueba los modelos en orden; `call(model)` debe lanzar errores con `status`.
+export async function withFallback(call, wait) {
+  const codes = [];
+  let first;
+  for (const [model, delay] of [[GEMINI_MODELS[0], 0], [GEMINI_MODELS[0], 2000], [GEMINI_MODELS[1], 0], [GEMINI_MODELS[2], 4000]]) {
+    if (codes.at(-1) === 429 && model === GEMINI_MODELS[0]) continue;   // sin cuota: insistir no sirve
+    if (delay && codes.length) await wait(delay);
+    try {
+      return await call(model);
+    } catch (e) {
+      if (!(e.status >= 500 || e.status === 429 || e.status === 404)) throw e;
+      first ??= e;
+      codes.push(e.status);
+    }
+  }
+  throw new Error(`${first.message} (${codes.join(', ')})`);
 }
 
 export function geminiError(status, body = '') {

@@ -1,6 +1,6 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
-  searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODEL, geminiBody, parseGemini, geminiError,
+  searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback,
 } from './core.js';
 import { FOODS } from './foods.js';
 
@@ -323,7 +323,7 @@ async function gemini(path, key, body) {
   } catch (e) {
     throw new Error(e.name === 'TimeoutError' ? 'Gemini tardó demasiado. Inténtalo de nuevo.' : 'No pude conectar con Gemini. Revisa la conexión.');
   }
-  if (!res.ok) throw new Error(geminiError(res.status, await res.text().catch(() => '')));
+  if (!res.ok) throw Object.assign(new Error(geminiError(res.status, await res.text().catch(() => ''))), { status: res.status });
   try {
     return await res.json();
   } catch {
@@ -349,20 +349,30 @@ function directPhoto(review, result) {
       button('Configurar en Ajustes', () => show('ajustes')));
   }
   const buttons = [];
+  const analyze = async getImage => {
+    buttons.forEach(b => { b.disabled = true; });
+    const status = h('p', { role: 'status' }, 'Analizando la foto…');
+    result.replaceChildren(status);
+    let image;
+    try {
+      image = await getImage();
+      const reply = await withFallback(model => gemini('interactions', key, geminiBody(image, model)), ms => {
+        status.textContent = 'Gemini está ocupado. Reintentando…';
+        return new Promise(r => setTimeout(r, ms));
+      });
+      review(parseGemini(reply));
+    } catch (e) {
+      result.replaceChildren(h('p', { role: 'alert' }, e.message),
+        image ? button('Reintentar con la misma foto', () => analyze(() => image)) : '', h('p'));
+    }
+    buttons.forEach(b => { b.disabled = false; });
+  };
   const picker = (label, attrs, cls) => {
     const input = h('input', { type: 'file', accept: 'image/*', hidden: true, ...attrs });
-    input.addEventListener('change', async () => {
+    input.addEventListener('change', () => {
       const file = input.files[0];
       input.value = '';
-      if (!file) return;
-      buttons.forEach(b => { b.disabled = true; });
-      result.replaceChildren(h('p', { role: 'status' }, 'Analizando la foto…'));
-      try {
-        review(parseGemini(await gemini('interactions', key, geminiBody(await photoToJpeg(file)))));
-      } catch (e) {
-        result.replaceChildren(h('p', { role: 'alert' }, e.message));
-      }
-      buttons.forEach(b => { b.disabled = false; });
+      if (file) analyze(() => photoToJpeg(file));
     });
     const b = button(label, () => input.click(), { class: cls });
     buttons.push(b);
@@ -589,7 +599,7 @@ function geminiCard() {
           button('Probar clave', async e => {
             const b = e.currentTarget;
             b.disabled = true;
-            try { await gemini(`models/${GEMINI_MODEL}`, geminiKey()); toast('La clave funciona.'); } catch (err) { toast(err.message); }
+            try { await gemini(`models/${GEMINI_MODELS[0]}`, geminiKey()); toast('La clave funciona.'); } catch (err) { toast(err.message); }
             b.disabled = false;
           }),
           button('Borrar clave', () => { localStorage.removeItem(GEMINI_KEY); draw(); toast('Clave borrada de este teléfono.'); })));
@@ -604,7 +614,7 @@ function geminiCard() {
         if (!/^[\x21-\x7e]+$/.test(key)) return toast('Pega la clave completa, sin espacios.');
         submit.disabled = true;
         try {
-          await gemini(`models/${GEMINI_MODEL}`, key);
+          await gemini(`models/${GEMINI_MODELS[0]}`, key);
           try { localStorage.setItem(GEMINI_KEY, key); } catch { throw new Error('No se pudo guardar la clave en el teléfono.'); }
           draw();
           toast('La clave funciona y está guardada.');
