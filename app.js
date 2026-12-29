@@ -361,16 +361,19 @@ function directPhoto(review, result) {
     buttons.forEach(b => { b.disabled = true; });
     const status = h('p', { role: 'status' }, 'Analizando la foto…');
     result.replaceChildren(status);
-    let image;
+    let image, used;
     try {
       image = await getImage();
-      const reply = await withFallback((model, classic) => (classic
-        ? gemini(`models/${model}:generateContent`, key, geminiClassicBody(image))
-        : gemini('interactions', key, geminiBody(image, model))), ms => {
+      const reply = await withFallback((model, classic) => {
+        used = model;
+        return classic
+          ? gemini(`models/${model}:generateContent`, key, geminiClassicBody(image))
+          : gemini('interactions', key, geminiBody(image, model));
+      }, ms => {
         status.textContent = 'Gemini está ocupado. Reintentando…';
         return new Promise(r => setTimeout(r, ms));
       });
-      review(parseGemini(reply));
+      review(parseGemini(reply), used);
     } catch (e) {
       result.replaceChildren(h('p', { role: 'alert' }, e.message),
         e.details ? h('p', { class: 'muted' }, `Detalle (versión ${VERSION}): ${e.details.join(' · ')}`) : '',
@@ -414,7 +417,7 @@ function addPhoto(body, meal) {
       result.replaceChildren(h('p', { role: 'alert' }, e.message));
     }
   };
-  const review = items => {
+  const review = (items, model) => {
     const rows = items.map(item => {
       const grams = numberInput(dec(item.grams));
       const info = h('span', { class: 'muted' });
@@ -426,7 +429,7 @@ function addPhoto(body, meal) {
         h('div', { class: 'row between' }, info, button('Quitar', () => { row.removed = true; li.remove(); }, { 'aria-label': `Quitar ${item.name}` })), h('p'));
       return Object.assign(row, { li });
     });
-    result.replaceChildren(card(h('h2', {}, 'Estimación: revisa los gramos'), form(() => {
+    result.replaceChildren(card(h('h2', {}, 'Estimación: revisa los gramos'), model ? h('p', { class: 'muted' }, `Analizado con ${model}`) : '', form(() => {
       const chosen = rows.filter(r => !r.removed).map(r => ({ ...r.item, grams: parseNum(r.grams.value) }));
       if (!chosen.length) return toast('No queda ningún alimento.');
       if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');

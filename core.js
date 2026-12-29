@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 6;
+export const VERSION = 7;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -162,13 +162,21 @@ export function parseClaude(text) {
 // El primero acierta más, pero en cuentas gratuitas suele dar 503; el segundo responde casi siempre.
 export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash'];
 
+const GEMINI_RULES = `Para estimar mejor:
+- Pon cada alimento visible en su propia línea, también cada verdura de una ensalada; no los agrupes.
+- Calcula las porciones comparándolas con el plato, los cubiertos u otros objetos, y ten en cuenta el grosor y lo que quede tapado.
+- Da el peso ya cocinado, tal como se ve en el plato.
+- Pon el aceite y las salsas solo en su propia línea: las calorías de los demás alimentos no deben incluirlos.
+- Comprueba que las calorías de cada línea corresponden a sus gramos.
+Escribe los nombres en español.`;
+
 export function geminiBody(imageBase64, model) {
   return {
     model,
     store: false,
     input: [
       { type: 'image', data: imageBase64, mime_type: 'image/jpeg' },
-      { type: 'text', text: `${ANALYZE} Escribe los nombres en español. Si no hay comida ni etiqueta, deja la lista vacía.` },
+      { type: 'text', text: `${ANALYZE}\n${GEMINI_RULES} Si no hay comida ni etiqueta, deja la lista vacía.` },
     ],
     response_format: {
       type: 'text',
@@ -205,7 +213,7 @@ export function parseGemini(response) {
 
 // Petición a la API anterior de Google, por si la nueva falla con todos los modelos.
 export function geminiClassicBody(imageBase64) {
-  return { contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: CLAUDE_PROMPT }] }] };
+  return { contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: `${GEMINI_RULES}\n${CLAUDE_PROMPT}` }] }] };
 }
 
 // Prueba los modelos en orden; `call(model, classic)` debe lanzar errores con `status`.
