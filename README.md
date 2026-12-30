@@ -8,7 +8,7 @@ App web instalable para registrar calorías y seguir tu meta de peso, sin cuenta
 - En Ajustes eliges tu meta: perder grasa, perder grasa y ganar músculo, mantener el peso o ganar músculo.
 - En Comidas, Ideas propone desayunos, almuerzos, snacks y cenas según las calorías que te quedan; Plan arma un menú semanal para tu meta, con lista de compra.
 - Cada comida puede llevar tu propia foto. Las fotos se guardan solo en el dispositivo y no entran en la copia de seguridad.
-- Pruebas: `npm test`
+- Pruebas: `npm test`. GitHub las ejecuta en cada pull request y en cada cambio a `main`, y solo publica la app si pasan (`.github/workflows/publicar.yml`).
 - Regenerar alimentos: `python3 -I scripts/build_foods.py RUTA_AL_ZIP_DE_USDA_SR_LEGACY`
 
 Datos: [USDA FoodData Central](https://fdc.nal.usda.gov/) (dominio público) y [Open Food Facts](https://world.openfoodfacts.org/) (ODbL), más algunas etiquetas de productos. Las imágenes de ejemplo son de [StockSnap](https://stocksnap.io/) (CC0) y [Pexels](https://www.pexels.com/license/). Las cifras son estimaciones y no sustituyen el consejo de un profesional.
