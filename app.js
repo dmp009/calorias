@@ -1,17 +1,30 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
-  pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays,
+  pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList,
 } from './core.js';
 import { FOODS } from './foods.js';
-import { IDEAS } from './ideas.js';
+import { IDEAS, SHOP } from './ideas.js';
 import { getPhoto, putPhoto, deletePhoto, makePhoto } from './photos.js';
 
 const EXPORT_KEY = 'calorias.exported';
 const GEMINI_KEY = 'calorias.gemini';   // aparte del estado: así nunca entra en las copias
+const SHOP_KEY = 'calorias.compra';   // lo marcado en la lista de compra, también aparte
+const DAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+// `less` y `more` acompañan a la sugerencia de comer menos o más.
+const GOAL_TEXT = {
+  perder: { name: 'Perder grasa', pace: 'Ritmo recomendado al bajar de peso: entre 0,5 y 1 % por semana.',
+    less: 'El peso está bajando más despacio de lo previsto.', more: 'El peso está bajando muy rápido.' },
+  recomponer: { name: 'Perder grasa y ganar músculo', pace: 'Es normal que el peso cambie poco: fíjate también en tus medidas.',
+    less: 'El peso está subiendo más de lo previsto.', more: 'El peso está bajando más de lo previsto.' },
+  mantener: { name: 'Mantener el peso', pace: 'Lo normal es moverse menos de un 0,25 % por semana.',
+    less: 'El peso está subiendo más de lo previsto.', more: 'El peso está bajando más de lo previsto.' },
+  musculo: { name: 'Ganar músculo', pace: 'Ritmo recomendado al ganar peso: entre 0,1 y 0,5 % por semana.',
+    less: 'El peso está subiendo más de lo previsto.', more: 'El peso está subiendo menos de lo previsto.' },
+};
 const MEAL_NAMES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena', snack: 'Snack' };
 const TO_MEAL = { desayuno: 'el desayuno', almuerzo: 'el almuerzo', cena: 'la cena', snack: 'el snack' };
-const THIS_MEAL = { desayuno: 'este desayuno', almuerzo: 'este almuerzo', cena: 'esta cena' };
+const THIS_MEAL = { desayuno: 'este desayuno', almuerzo: 'este almuerzo', snack: 'este snack', cena: 'esta cena' };
 const REASONS = {
   menor: 'Eres menor de 18: te muestro mantenimiento. Consulta con un profesional antes de hacer déficit.',
   imc: 'Tu peso ya es bajo para tu altura: no aplico déficit. Consulta con un profesional.',
@@ -34,6 +47,7 @@ let addMode = 'buscar';
 let mealsMode = 'ideas';
 let ideaMeal = null;   // null = según la hora
 let addMeal = null;   // null = según la hora
+let planDay = null;   // 0 = lunes; null = el del día elegido en Hoy
 let memo = {};   // página de Hoy: { date, i }
 let progDay = null, progMonth = null;   // null = hoy
 let detail = null;   // diálogo de una comida abierto
@@ -101,6 +115,7 @@ const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5
 const sortedWeights = () => [...state.weights].sort((a, b) => a.date.localeCompare(b.date));
 const lastWeight = () => sortedWeights().at(-1)?.kg;
 const goal = (profile = state.profile) => target(profile, lastWeight(), new Date().getFullYear());
+const goalKind = () => state.profile.goal ?? 'perder';
 
 function addEntries(items, meal, message) {
   const date = day();
@@ -225,7 +240,7 @@ function viewToday() {
       return h('div', { class: 'page plain' }, h('div', { class: 'cap' },
         h('small', {}, MEAL_NAMES[meal]), h('b', {}, 'Aún sin registrar'),
         h('div', { class: 'row' }, button(`Añadir ${TO_MEAL[meal]}`, () => add(meal), { class: 'primary' }),
-          meal !== 'snack' && button('¿Qué como?', () => { mealsMode = 'ideas'; ideaMeal = meal; show('comidas'); }))));
+          button('¿Qué como?', () => { mealsMode = 'ideas'; ideaMeal = meal; show('comidas'); }))));
     }
     const pic = h('span', { class: 'pic' });
     const milky = list.find(e => hasMilk(e.name));
@@ -764,12 +779,12 @@ function addPhoto(body, meal) {
     field('Respuesta de Claude', paste), button('Leer respuesta', read, { class: 'primary' })));
 }
 
-/* ---------- Comidas: ideas y mis comidas ---------- */
+/* ---------- Comidas: ideas, plan y mis comidas ---------- */
 
 function viewMeals() {
   const body = h('div');
-  const modes = { ideas: ['Ideas', mealIdeas], mias: ['Mis comidas', savedMeals] };
-  const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Tipo de comidas' });
+  const modes = { ideas: ['Ideas', mealIdeas], plan: ['Plan', mealPlan], mias: ['Mis comidas', savedMeals] };
+  const tabs = h('div', { class: 'row moments', role: 'group', 'aria-label': 'Tipo de comidas' });
   const open = key => {
     mealsMode = key;
     tabs.replaceChildren(...Object.entries(modes).map(([k, [label]]) =>
@@ -784,8 +799,7 @@ function viewMeals() {
 function mealIdeas(body) {
   const date = day();
   const now = date === localDate() ? defaultMeal() : null;
-  const hourly = defaultMeal();
-  const meal = ideaMeal ?? (hourly === 'snack' ? 'cena' : hourly);
+  const meal = ideaMeal ?? defaultMeal();
   const entries = state.entries.filter(e => e.date === date);
   const budget = mealBudget(goal(), entries, meal, now);
   const ideas = pickIdeas(IDEAS, meal, budget, FOODS, date);
@@ -795,7 +809,7 @@ function mealIdeas(body) {
   draw();
 
   body.append(...[
-    h('div', { class: 'row', role: 'group', 'aria-label': 'Momento del día' }, Object.keys(THIS_MEAL).map(m =>
+    h('div', { class: 'row moments', role: 'group', 'aria-label': 'Momento del día' }, Object.keys(THIS_MEAL).map(m =>
       button(MEAL_NAMES[m], () => { ideaMeal = m; body.replaceChildren(); mealIdeas(body); body.querySelector('[aria-pressed=true]').focus(); }, { class: 'grow', 'aria-pressed': String(m === meal) }))),
     h('p', {}, `Para ${THIS_MEAL[meal]}: unas ${fmt(budget.kcal)} kcal`),
     !now && h('p', { class: 'muted' }, `Se añadirá a: ${dateLabel(date)}`),
@@ -820,7 +834,8 @@ const thumb = items => {
   return key && h('img', { class: 'cardpic', src: `./img/${key}.webp`, alt: '', loading: 'lazy' });
 };
 
-function ideaCard(idea, meal) {
+// Desde el plan, añadir no lleva a Hoy.
+function ideaCard(idea, meal, inPlan) {
   const base = IDEAS.find(i => i.name === idea.name).items;
   const inputs = idea.items.map(i => numberInput(dec(i.grams)));
   const items = () => idea.items.map((i, n) => ({ ...i, grams: parseNum(inputs[n].value) }));
@@ -841,12 +856,127 @@ function ideaCard(idea, meal) {
     fields.hidden = !fields.hidden;
     edit.setAttribute('aria-expanded', String(!fields.hidden));
   }, { 'aria-expanded': 'false', 'aria-label': `Cambiar gramos: ${idea.name}` });
+  const logged = inPlan && h('p', { class: 'muted', hidden: !state.entries.some(e => e.date === day() && e.meal === meal) },
+    `Ya registraste ${THIS_MEAL[meal]}: lo que añadas se sumará.`);
   return card(thumb(idea.items), form(() => {
     const chosen = items();
     if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
-    if (addEntries(chosen, meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) show('hoy');
-  }, h('h2', { tabindex: '-1' }, idea.name), summary, portions, fields,
+    if (!addEntries(chosen, meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) return;
+    if (inPlan) logged.hidden = false;
+    else show('hoy');
+  }, h('h2', { tabindex: '-1' }, idea.name), summary, portions, fields, logged,
   h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary', 'aria-label': `Añadir: ${idea.name}` }, 'Añadir'), edit)));
+}
+
+// Sin almacenamiento, o con algo que no es una lista, la compra aparece sin marcar.
+function readMarks() {
+  try {
+    const marks = JSON.parse(localStorage.getItem(SHOP_KEY));
+    return new Set(Array.isArray(marks) ? marks : []);
+  } catch { return new Set(); }
+}
+function writeMarks(marks) {
+  try { localStorage.setItem(SHOP_KEY, JSON.stringify([...marks])); } catch { /* solo se pierden las marcas */ }
+}
+
+function mealPlan(body) {
+  const t = goal();
+  const summary = `${GOAL_TEXT[goalKind()].name}: unas ${fmt(t.kcal)} kcal al día.`;
+  const footnote = h('p', { class: 'muted' }, 'Orientativo: no sustituye a un nutricionista.');
+  const redraw = focus => {
+    const y = window.scrollY;
+    body.replaceChildren();
+    mealPlan(body);
+    window.scrollTo(0, y);
+    body.querySelector(focus)?.focus({ preventScroll: true });
+  };
+  const create = () => {
+    const previous = state.plan, marks = readMarks();
+    if (!commit(s => { s.plan = planWeek(IDEAS, t, FOODS, Date.now() % 2147483646 + 1); })) return;
+    writeMarks([]);
+    redraw('[data-day][aria-pressed=true]');
+    if (previous) toast('Plan nuevo creado.', { label: 'Deshacer', run: () => {
+      if (!commit(s => { s.plan = previous; })) return;
+      writeMarks(marks);
+      show(current);
+    } });
+  };
+
+  const { plan } = state;
+  if (!plan) {
+    body.append(card(h('p', {}, summary), button('Crear mi plan', create, { class: 'primary' })), footnote);
+    return;
+  }
+  const date = day();
+  const chosen = planDay ?? (new Date(`${date}T12:00`).getDay() + 6) % 7;
+  const dishes = Object.keys(THIS_MEAL).map(meal => [meal, planIdea(IDEAS, t, FOODS, meal, plan[chosen][meal])]);
+  const sum = totals(dishes.flatMap(([, idea]) => idea.items));
+  // Las porciones no crecen sin límite: con metas altas, o tras cambiar de meta, el día puede no cuadrar.
+  const short = [Math.abs(sum.kcal - t.kcal) > 0.06 * t.kcal && `${fmt(Math.abs(sum.kcal - t.kcal))} kcal ${sum.kcal < t.kcal ? 'menos' : 'más'}`,
+    sum.protein < 0.95 * t.protein && `${fmt(t.protein - sum.protein)} g menos de proteína`].filter(Boolean).join(' y ');
+
+  body.append(...[
+    h('div', { class: 'row between' }, h('p', { class: 'grow' }, summary), button('Cambiar', () => show('ajustes'), { 'aria-label': 'Cambiar mi meta' })),
+    h('div', { class: 'week', role: 'group', 'aria-label': 'Día de la semana' }, DAYS.map((name, i) =>
+      button('LMXJVSD'[i], () => { planDay = i; redraw('[data-day][aria-pressed=true]'); },
+        { 'data-day': i, 'aria-label': name, 'aria-pressed': String(i === chosen) }))),
+    h('p', {}, `Total del ${DAYS[chosen]}: ${fmt(sum.kcal)} kcal · ${fmt(sum.protein)} g de proteína`),
+    short && h('p', { class: 'warn' }, `Este día queda con ${short} que tu objetivo. Cambia alguna comida o crea otro plan.`),
+    h('p', { class: 'muted' }, `Se añadirá a: ${dateLabel(date)}`),
+    ...dishes.flatMap(([meal, idea]) => [h('div', { class: 'row between' }, h('b', { class: 'grow' }, MEAL_NAMES[meal]),
+      button('Cambiar', () => {
+        if (commit(s => { s.plan = swapMeal(IDEAS, s.plan, chosen, meal); })) redraw(`[data-swap=${meal}]`);
+      }, { 'data-swap': meal, 'aria-label': `Cambiar comida: ${idea.name}` })), ideaCard(idea, meal, true)]),
+    h('div', { class: 'row' }, button('Lista de compra', openShopping, { class: 'primary grow' }), button('Crear otro plan', create, { class: 'grow' })),
+    footnote,
+  ].filter(Boolean));
+}
+
+function openShopping() {
+  if (!state.plan || detail) return;
+  const sections = shoppingList(IDEAS, SHOP, state.plan, goal(), FOODS);
+  const marks = readMarks();
+  const amount = i => `${fmt(i.amount)} ${i.unit === 'g' ? 'g' : i.amount === 1 ? 'unidad' : 'unidades'}`;
+  const note = 'Cantidades aproximadas en crudo para una persona. Resta lo que ya tengas en casa.';
+
+  const dlg = h('dialog', { class: 'det list', 'aria-label': 'Lista de compra' });
+  const close = () => {
+    document.body.append(toastBox);
+    if (dlg.open) dlg.close();
+    dlg.remove();
+    if (detail === dlg) detail = null;
+  };
+  dlg.addEventListener('close', close);
+
+  const share = async () => {
+    const text = ['Lista de compra', ...sections.map(s => [s.section, ...s.items.map(i => `- ${i.label}: ${amount(i)}`)].join('\n'))].join('\n\n');
+    if (navigator.share) {
+      try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Lista copiada.');
+    } catch {
+      toast('No se pudo compartir ni copiar la lista.');
+    }
+  };
+
+  dlg.append(h('div', { class: 'row between' }, h('h2', {}, 'Lista de compra'), button('✕', close, { 'aria-label': 'Cerrar' })),
+    h('p', { class: 'muted' }, note),
+    ...sections.map(s => card(h('h2', {}, s.section), s.items.map(i => {
+      const text = `${i.label}: ${amount(i)}`;   // con la cantidad: si cambia, deja de estar marcado
+      const box = h('input', { type: 'checkbox', checked: marks.has(text) });
+      box.addEventListener('change', () => {
+        if (box.checked) marks.add(text);
+        else marks.delete(text);
+        writeMarks(marks);
+      });
+      return h('label', { class: 'check' }, box, h('span', {}, text));
+    }))),
+    button('Compartir', share, { class: 'primary' }));
+  document.body.append(dlg);
+  detail = dlg;
+  dlg.showModal();
 }
 
 function savedMeals(body) {
@@ -998,19 +1128,20 @@ function viewProgress() {
   const week = state.entries.filter(e => e.date >= addDays(today, -6) && e.date <= today);
   const days = new Set(week.map(e => e.date)).size;
   const t = trend(state.weights, today);
+  const { profile } = state;
+  const kind = goalKind();
   view.append(card(h('h2', {}, 'Última semana'),
     h('p', {}, days ? `Media: ${fmt(totals(week).kcal / days)} kcal al día (${days} ${days === 1 ? 'día' : 'días'} con registros).` : 'Sin comidas registradas.'),
     h('p', {}, t ? `Ritmo: ${t.pctPerWeek > 0 ? '+' : ''}${nf1.format(t.pctPerWeek)} % de peso por semana.` : 'Para ver el ritmo, registra al menos 3 pesos en cada una de las dos últimas semanas.'),
-    h('p', { class: 'muted' }, 'Ritmo recomendado al bajar de peso: entre 0,5 y 1 % por semana.')));
+    h('p', { class: 'muted' }, GOAL_TEXT[kind].pace)));
 
-  const { profile } = state;
-  if (profile.goalKg) view.append(goalCard(profile.goalKg, t, today));
-  const change = advice(t, daysBetween(weights[0].date, today) + 1);
+  if (profile.goalKg && kind !== 'mantener') view.append(goalCard(profile.goalKg, t, today));
+  const change = advice(t, daysBetween(weights[0].date, today) + 1, kind);
   if (!change || (profile.adjustedOn && daysBetween(profile.adjustedOn, today) < 14)) return;
   const now = goal(), next = goal({ ...profile, adjust: profile.adjust + change });
   if (now.kcal === next.kcal) return;
   view.append(h('section', { class: 'card notice' }, h('h2', {}, 'Sugerencia'),
-    h('p', {}, change < 0 ? 'El peso está bajando más despacio de lo previsto.' : 'El peso está bajando muy rápido.'),
+    h('p', {}, GOAL_TEXT[kind][change < 0 ? 'less' : 'more']),
     h('p', {}, `Puedes cambiar el objetivo de ${fmt(now.kcal)} a ${fmt(next.kcal)} kcal.`),
     button('Aceptar', () => {
       if (commit(s => { s.profile.adjust += change; s.profile.adjustedOn = today; })) {
@@ -1022,14 +1153,14 @@ function viewProgress() {
 
 function goalCard(goalKg, t, today) {
   const { tdee, kcal } = goal();
-  const f = forecast({ kg: lastWeight(), goalKg, trend: t, deficit: tdee - kcal, today });
+  const f = forecast({ kg: lastWeight(), goalKg, trend: t, deficit: tdee - kcal, today, up: goalKind() === 'musculo' });
   const meta = `${nf1.format(goalKg)} kg`;
   const month = d => new Intl.DateTimeFormat('es', { month: 'long', year: 'numeric' }).format(new Date(`${d}T12:00`));
   return card(h('h2', {}, 'Peso meta'),
     !f ? h('p', {}, `Con los datos actuales no puedo estimar cuándo llegarías a ${meta}.`)
       : f.reached ? h('p', {}, `Has llegado a tu peso meta de ${meta}.`)
         : [h('p', {}, `A este ritmo llegarías a ${meta} hacia ${month(f.date)}.`),
-          h('p', { class: 'muted' }, `Es orientativo. Calculado con ${f.source === 'real' ? 'tu ritmo real de las dos últimas semanas' : 'el déficit que has elegido, porque aún faltan pesos'}.`)]
+          h('p', { class: 'muted' }, `Es orientativo. Calculado con ${f.source === 'real' ? 'tu ritmo real de las dos últimas semanas' : 'tu objetivo de calorías, porque aún faltan pesos'}.`)]
   );
 }
 
@@ -1038,7 +1169,7 @@ function goalCard(goalKg, t, today) {
 function resultCard() {
   const t = goal();
   return h('section', { class: 'card notice' }, h('h2', {}, 'Tu objetivo diario'),
-    h('p', {}, `${fmt(t.kcal)} kcal y ${fmt(t.protein)} g de proteína.`),
+    h('p', {}, `${GOAL_TEXT[goalKind()].name}: ${fmt(t.kcal)} kcal y ${fmt(t.protein)} g de proteína.`),
     h('p', { class: 'muted' }, `Gasto estimado: ${fmt(t.tdee)} kcal al día.`),
     t.reason ? h('p', {}, t.reason === 'minimo' && t.kcal === t.tdee ? REASONS.gastoBajo : REASONS[t.reason]) : null);
 }
@@ -1069,8 +1200,19 @@ function viewSettings() {
     h('option', { value: '1.725' }, 'Alta: ejercicio intenso 6 o 7 días'));
   const deficit = h('select', { value: String(p?.deficit ?? 400) },
     [300, 400, 500].map(d => h('option', { value: String(d) }, `${d} kcal menos al día`)));
+  const aim = h('select', { value: p?.goal ?? 'perder' },
+    Object.entries(GOAL_TEXT).map(([value, { name }]) => h('option', { value }, name)));
   const milk = h('input', { type: 'checkbox', checked: p?.milkWarning !== false });
   const goalWeight = numberInput(p?.goalKg ? dec(p.goalKg) : '');
+  const strength = h('p', { class: 'muted' }, 'Esta meta necesita entrenamiento de fuerza.');
+  const deficitField = field('Déficit', deficit), goalWeightField = field('Peso meta (kg), opcional', goalWeight);
+  const fitFields = () => {
+    deficitField.hidden = aim.value !== 'perder';
+    strength.hidden = !['recomponer', 'musculo'].includes(aim.value);
+    goalWeightField.hidden = aim.value === 'mantener';
+  };
+  aim.addEventListener('change', fitFields);
+  fitFields();
 
   view.append(result, card(form(() => {
     const year = new Date().getFullYear();
@@ -1079,17 +1221,26 @@ function viewSettings() {
     if (!Number.isInteger(by) || by < 1900 || by > year) return toast('Escribe tu año de nacimiento, por ejemplo 1996.');
     if (cm === null || cm < 120 || cm > 230) return toast('La altura debe estar entre 120 y 230 cm.');
     if (w === null || w < 30 || w > 300) return toast('El peso debe estar entre 30 y 300 kg.');
-    // Si no se toca, la meta se conserva tal cual, aunque ya se haya alcanzado.
+    // Si no se toca, el peso meta se conserva tal cual, aunque ya se haya alcanzado.
+    const changed = !!p && aim.value !== (p.goal ?? 'perder');
     let goalKg = p?.goalKg;
-    if (goalWeight.value !== (p?.goalKg ? dec(p.goalKg) : '')) {
-      goalKg = goalWeight.value.trim() ? parseNum(goalWeight.value) : undefined;
-      if (goalKg !== undefined && (goalKg === null || !(goalKg < w))) return toast('El peso meta debe ser un número menor que tu peso actual.');
+    if (aim.value !== 'mantener') {
+      const up = aim.value === 'musculo';
+      const fits = x => up ? x > w && x / (cm / 100) ** 2 <= 30 : x < w;
+      if (goalWeight.value !== (p?.goalKg ? dec(p.goalKg) : '')) {
+        goalKg = goalWeight.value.trim() ? parseNum(goalWeight.value) : undefined;
+        if (goalKg !== undefined && (goalKg === null || !fits(goalKg))) {
+          return toast(up ? 'El peso meta debe ser mayor que tu peso actual y no pasar de un IMC de 30.' : 'El peso meta debe ser un número menor que tu peso actual.');
+        }
+      } else if (changed && goalKg !== undefined && !fits(goalKg)) goalKg = undefined;
+      if (goalKg !== undefined && goalKg / (cm / 100) ** 2 < 18.5) return toast('Ese peso meta queda por debajo de un IMC de 18,5. Elige uno más alto.');
     }
-    if (goalKg !== undefined && goalKg / (cm / 100) ** 2 < 18.5) return toast('Ese peso meta queda por debajo de un IMC de 18,5. Elige uno más alto.');
     const ok = commit(s => {
       s.profile = {
         sex: sex.value, birthYear: by, heightCm: cm, activity: Number(activity.value), deficit: Number(deficit.value),
-        adjust: s.profile?.adjust ?? 0, adjustedOn: s.profile?.adjustedOn ?? null, milkWarning: milk.checked,
+        // Con otra meta, el ajuste acumulado y el ritmo anterior ya no sirven.
+        adjust: changed ? 0 : s.profile?.adjust ?? 0, adjustedOn: changed ? localDate() : s.profile?.adjustedOn ?? null,
+        goal: aim.value, milkWarning: milk.checked,
         ...(goalKg !== undefined && { goalKg }),
       };
       // Solo se anota un peso si es nuevo, para no inventar registros en la tendencia.
@@ -1103,7 +1254,7 @@ function viewSettings() {
     view.querySelector('h1').after(button('Ir a Hoy', () => show('hoy'), { class: 'primary' }), h('p'));
   },
   field('Sexo (para la fórmula)', sex), field('Año de nacimiento', birth), field('Altura (cm)', height), field('Peso (kg)', weight),
-  field('Actividad', activity), field('Déficit', deficit), field('Peso meta (kg), opcional', goalWeight),
+  field('Actividad', activity), field('Mi meta', aim), strength, deficitField, goalWeightField,
   h('label', { class: 'check' }, milk, h('span', {}, 'Avisar de la leche con lactosa')),
   h('button', { type: 'submit', class: 'primary' }, ready ? 'Guardar cambios' : 'Calcular mi objetivo'))),
   ready ? geminiCard() : '', backupCard(), h('p', { class: 'muted' }, `Versión ${VERSION}`));
@@ -1224,7 +1375,7 @@ nav.addEventListener('click', e => {
   if (name === 'anadir') addMode = 'foto';
   if (name === 'progreso') progDay = progMonth = null;
   addMeal = null;
-  ideaMeal = null;
+  ideaMeal = planDay = null;
   show(name);
 });
 document.addEventListener('keydown', e => {

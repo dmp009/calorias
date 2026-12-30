@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
-  mealBudget, scaleIdea, pickIdeas } from './core.js';
+  mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList } from './core.js';
 import { FOODS } from './foods.js';
-import { IDEAS } from './ideas.js';
+import { IDEAS, SHOP } from './ideas.js';
 
 test('números y fechas', () => {
   assert.equal(parseNum('72,5'), 72.5); assert.equal(parseNum('1.200'), 1200); assert.equal(parseNum('0,125'), 0.125); assert.equal(parseNum(''), null); assert.equal(parseNum('abc'), null);
@@ -267,7 +267,7 @@ test('presupuesto de cada comida', () => {
 });
 
 test('datos de las ideas', () => {
-  for (const m of MOMENTS) assert.equal(IDEAS.filter(i => i.meal === m).length, 12, m);
+  for (const [m, n] of Object.entries({ desayuno: 14, almuerzo: 13, cena: 13, snack: 12 })) assert.equal(IDEAS.filter(i => i.meal === m).length, n, m);
   assert.equal(new Set(IDEAS.map(i => i.name)).size, IDEAS.length);
   for (const idea of IDEAS) {
     assert.equal(hasMilk(idea.name), false, idea.name);
@@ -312,10 +312,12 @@ test('orden de las ideas', () => {
   const budget = { kcal: 600, protein: 0 };
   for (const m of MOMENTS) {
     const today = pickIdeas(IDEAS, m, budget, FOODS, '2026-12-29');
-    assert.equal(today.length, 12);
+    assert.equal(today.length, IDEAS.filter(i => i.meal === m).length);
     assert.notEqual(today[0].name, pickIdeas(IDEAS, m, budget, FOODS, '2026-12-30')[0].name, m);
     const rich = pickIdeas(IDEAS, m, { kcal: 600, protein: 200 }, FOODS, '2026-12-29');
-    assert.ok(totals(rich[0].items).protein >= totals(rich.at(-1).items).protein, m);
+    // Las que se alejan más de un 15 % de las calorías van detrás aunque lleven más proteína.
+    const fit = rich.filter(i => Math.abs(totals(i.items).kcal - 600) <= 90);
+    assert.ok(totals(fit[0].items).protein >= totals(fit.at(-1).items).protein, m);
   }
   assert.deepEqual(IDEAS, before);
 });
@@ -360,4 +362,103 @@ test('la app sin conexión incluye las fotos', () => {
     const key = coverFor([{ ...f, grams: 100 }]);
     if (key) assert.ok(names.includes(key) && names.includes(`${key}-mini`), key);
   }
+});
+
+const PROFILE = { sex: 'h', birthYear: 1996, heightCm: 175, activity: 1.375, deficit: 400, adjust: 0 };
+
+test('metas', () => {
+  const of = (goal, kg = 80, extra = {}) => target({ ...PROFILE, ...extra, ...(goal && { goal }) }, kg, 2026);
+  for (const [goal, kcal, protein] of [[undefined, 2005, 128], ['perder', 2005, 128], ['recomponer', 2205, 160], ['mantener', 2405, 128], ['musculo', 2655, 144]]) {
+    assert.equal(of(goal).kcal, kcal, goal); assert.equal(of(goal).protein, protein, goal);
+    const menor = of(goal, 80, { birthYear: 2010 });
+    assert.equal(menor.kcal, menor.tdee, goal); assert.equal(menor.reason, 'menor', goal);
+    const bajo = of(goal, 50);
+    assert.ok(bajo.kcal >= bajo.tdee, goal);
+  }
+  assert.ok(of('musculo', 50).kcal > of('musculo', 50).tdee);
+  assert.equal(of('musculo', 50).reason, null);
+  assert.equal(of('recomponer', 50).reason, 'imc');
+});
+
+test('consejo y previsión según la meta', () => {
+  const at = (pct, goal) => advice({ pctPerWeek: pct }, 14, goal);
+  for (const [goal, cut, cutNo, add, addNo] of [['perder', -0.24, -0.26, -1.01, -0.99], ['recomponer', 0.26, 0.24, -1.01, -0.99],
+    ['mantener', 0.26, 0.24, -0.26, -0.24], ['musculo', 0.51, 0.49, 0.09, 0.11]]) {
+    assert.equal(at(cut, goal), -100, goal); assert.equal(at(cutNo, goal), null, goal);
+    assert.equal(at(add, goal), 100, goal); assert.equal(at(addNo, goal), null, goal);
+  }
+  const today = '2026-12-29';
+  const up = { kg: 70, goalKg: 72, trend: null, deficit: -250, today, up: true };
+  assert.deepEqual(forecast(up), { date: addDays(today, 62), source: 'plan' });
+  assert.deepEqual(forecast({ ...up, trend: { kgPerWeek: 0.5 } }), { date: addDays(today, 28), source: 'real' });
+  assert.equal(forecast({ ...up, trend: { kgPerWeek: -0.5 } }), null);
+  assert.deepEqual(forecast({ ...up, kg: 72 }), { reached: true });
+});
+
+test('validState con meta y plan', () => {
+  const s = { version: 1, profile: PROFILE, entries: [], meals: [], weights: [] };
+  for (const [goal, ok] of [['perder', true], ['musculo', true], ['x', false], ['toString', false], [['perder'], false], [null, false]]) {
+    assert.equal(validState({ ...s, profile: { ...PROFILE, goal } }), ok, String(goal));
+  }
+  const day = { desayuno: 'a', almuerzo: 'b', snack: 'c', cena: 'd' };
+  const week = Array(7).fill(day);
+  assert.ok(validState({ ...s, plan: week }));
+  const { cena, ...short } = day;
+  for (const plan of [[], week.slice(1), [...week.slice(1), short], [...week.slice(1), { ...day, snack: 1 }], null, {}]) {
+    assert.equal(validState({ ...s, plan }), false, JSON.stringify(plan));
+  }
+});
+
+const PLAN_MEALS = ['desayuno', 'almuerzo', 'snack', 'cena'];
+
+test('menú semanal', () => {
+  for (const [kcal, protein] of [[1500, 99], [1946, 131], [2246, 164], [2696, 148]]) {
+    const want = { kcal, protein };
+    for (const seed of [1, 2, 3]) {
+      const plan = planWeek(IDEAS, want, FOODS, seed);
+      assert.equal(plan.length, 7);
+      assert.deepEqual(planWeek(IDEAS, want, FOODS, seed), plan);
+      assert.equal(new Set(plan.flatMap(d => PLAN_MEALS.map(m => d[m]))).size, 28, `${kcal} semilla ${seed}`);
+      for (const d of plan) {
+        const sum = totals(PLAN_MEALS.flatMap(m => planIdea(IDEAS, want, FOODS, m, d[m]).items));
+        assert.ok(Math.abs(sum.kcal - kcal) <= 0.06 * kcal, `${kcal} semilla ${seed}: ${Math.round(sum.kcal)} kcal`);
+        assert.ok(sum.protein >= 0.95 * protein, `${kcal} semilla ${seed}: ${Math.round(sum.protein)} de ${protein} g`);
+      }
+    }
+  }
+});
+
+test('cambiar una comida del plan', () => {
+  const want = { kcal: 2000, protein: 130 };
+  let plan = planWeek(IDEAS, want, FOODS, 1);
+  const before = structuredClone(plan);
+  const seen = new Set();
+  for (let i = 0; i < 4; i++) {
+    const next = swapMeal(IDEAS, plan, 2, 'snack');
+    assert.equal(new Set(next.map(d => d.snack)).size, 7);
+    assert.notEqual(next[2].snack, plan[2].snack);
+    seen.add(next[2].snack);
+    plan = next;
+  }
+  assert.equal(seen.size, 4);
+  assert.deepEqual(swapMeal(IDEAS, before, 0, 'cena')[1], before[1]);
+  assert.deepEqual(before, planWeek(IDEAS, want, FOODS, 1));
+  const gone = planIdea(IDEAS, want, FOODS, 'cena', 'Ya no existe');
+  assert.equal(gone.name, IDEAS.find(i => i.meal === 'cena').name);
+  assert.ok(gone.items.length);
+});
+
+test('lista de compra', () => {
+  for (const idea of IDEAS) for (const [name] of idea.items) assert.ok(SHOP[name], name);
+  const want = { kcal: 2000, protein: 130 };
+  const day = { desayuno: 'Arepa con huevos y queso fresco', almuerzo: 'Pasta boloñesa', snack: 'Huevo cocido con tomate', cena: 'Sopa de lentejas con huevo' };
+  const rows = shoppingList(IDEAS, SHOP, Array(7).fill(day), want, FOODS);
+  assert.deepEqual(rows.map(r => r.section), ['Carnes y pescados', 'Lácteos y huevos', 'Granos y harinas', 'Verduras y frutas', 'Despensa']
+    .filter(s => rows.some(r => r.section === s)));
+  const items = rows.flatMap(r => r.items);
+  assert.equal(items.filter(i => i.label === 'Huevos').length, 1);
+  const eggs = ['desayuno', 'snack', 'cena'].flatMap(m => planIdea(IDEAS, want, FOODS, m, day[m]).items)
+    .filter(i => /^Huevo/.test(i.name)).reduce((s, i) => s + i.grams / (i.name === 'Huevo frito' ? 46 : 50), 0);
+  assert.deepEqual(items.find(i => i.label === 'Huevos'), { label: 'Huevos', amount: Math.round(eggs * 7), unit: 'u' });
+  assert.ok(items.every(i => i.unit === 'u' ? Number.isInteger(i.amount) : i.amount % 10 === 0 && i.amount > 0));
 });

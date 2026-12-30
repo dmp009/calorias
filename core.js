@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 14;
+export const VERSION = 15;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -22,18 +22,26 @@ export function addDays(date, n) {
   return localDate(new Date(y, m - 1, d + n));
 }
 
+// Sin `delta`, se resta el déficit elegido en el perfil.
+export const GOALS = {
+  perder: { protein: 1.6 },
+  recomponer: { delta: -200, protein: 2 },
+  mantener: { delta: 0, protein: 1.6 },
+  musculo: { delta: 250, protein: 1.8 },
+};
+
 export function target(profile, kg, year) {
-  const { sex, birthYear, heightCm, activity, deficit, adjust = 0 } = profile;
+  const { sex, birthYear, heightCm, activity, deficit, adjust = 0, goal = 'perder' } = profile;
   const age = year - birthYear;
   const m2 = (heightCm / 100) ** 2;
   const tdee = (10 * kg + 6.25 * heightCm - 5 * age + (sex === 'h' ? 5 : -161)) * activity;
   const min = sex === 'h' ? 1500 : 1200;
-  let kcal = tdee - deficit + adjust;
+  let kcal = tdee + (GOALS[goal].delta ?? -deficit) + adjust;
   let reason = null;
   if (age < 18) { kcal = tdee; reason = 'menor'; }
-  else if (kg / m2 < 18.5) { kcal = tdee; reason = 'imc'; }
+  else if (kg / m2 < 18.5 && (goal !== 'musculo' || kcal < tdee)) { kcal = tdee; reason = 'imc'; }
   else if (kcal < min) { kcal = Math.min(min, tdee); reason = 'minimo'; }
-  const total = Math.round(kcal), protein = Math.round(1.6 * Math.min(kg, 30 * m2));
+  const total = Math.round(kcal), protein = Math.round(GOALS[goal].protein * Math.min(kg, 30 * m2));
   const fat = Math.round(total * 0.3 / 9);
   const carbs = Math.max(0, Math.round((total - protein * 4 - fat * 9) / 4));
   return { kcal: total, protein, fat, carbs, tdee: Math.round(tdee), reason };
@@ -100,6 +108,68 @@ export function pickIdeas(ideas, meal, budget, foods, date) {
     .sort((a, b) => score(b) - score(a));
 }
 
+// El menú guarda solo nombres: los gramos salen del objetivo del momento.
+export function planIdea(ideas, goal, foods, meal, name) {
+  const list = ideas.filter(i => i.meal === meal);
+  return scaleIdea(list.find(i => i.name === name) ?? list[0], goal.kcal * SHARE[meal], foods);
+}
+
+// Semana de lunes a domingo sin repetir ideas: la mejor de 1000 al azar (con 300 algunas semanas se quedaban cortas de proteína).
+export function planWeek(ideas, goal, foods, seed) {
+  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const pools = Object.keys(SHARE).map(meal => ideas.filter(i => i.meal === meal).map(({ name }) => {
+    const { items } = planIdea(ideas, goal, foods, meal, name);
+    return { meal, name, cover: coverFor(items), ...totals(items) };
+  }));
+  const draw = pool => {
+    const left = [...pool];
+    return Array.from({ length: 7 }, () => left.splice(Math.floor(random() * left.length), 1)[0]);
+  };
+  let best, low = Infinity;
+  for (let n = 0; n < 1000; n++) {
+    const picks = pools.map(draw);
+    const days = picks[0].map((_, d) => picks.map(p => p[d]));
+    const cost = days.reduce((sum, dishes) => {
+      const cover = meal => dishes.find(x => x.meal === meal).cover;
+      const got = key => dishes.reduce((s, x) => s + x[key], 0);
+      return sum + Math.max(0, goal.protein - got('protein')) + Math.abs(got('kcal') - goal.kcal) / 20 +
+        (cover('almuerzo') && cover('almuerzo') === cover('cena') ? 15 : 0);
+    }, 0);
+    if (cost < low) { low = cost; best = days; }
+  }
+  return best.map(dishes => Object.fromEntries(dishes.map(x => [x.meal, x.name])));
+}
+
+// La siguiente idea de ese momento que no esté en ningún día de la semana.
+export function swapMeal(ideas, plan, day, meal) {
+  const names = ideas.filter(i => i.meal === meal).map(i => i.name);
+  const used = new Set(plan.map(d => d[meal]));
+  const at = Math.max(0, names.indexOf(plan[day][meal]));   // una que ya no existe se muestra como la primera
+  const next = [...names.slice(at + 1), ...names.slice(0, at)].find(n => !used.has(n));
+  return plan.map((d, i) => i === day && next ? { ...d, [meal]: next } : d);
+}
+
+// Compra de la semana, por secciones; los factores de `shop` pasan de cocinado a crudo.
+export function shoppingList(ideas, shop, plan, goal, foods) {
+  const rows = new Map();
+  for (const day of plan) {
+    for (const meal of Object.keys(SHARE)) {
+      for (const { name, grams } of planIdea(ideas, goal, foods, meal, day[meal]).items) {
+        const [section, label, factor, unit] = shop[name];
+        if (!rows.has(label)) rows.set(label, { section, label, unit, amount: 0 });
+        rows.get(label).amount += grams * factor;
+      }
+    }
+  }
+  return [...new Set(Object.values(shop).map(x => x[0]))].map(section => ({
+    section,
+    items: [...rows.values()].filter(r => r.section === section).map(({ label, amount, unit }) => {
+      const step = unit === 'g' ? 10 : 1;
+      return { label, amount: step * Math.ceil(amount / step - 1e-6), unit };   // el margen absorbe los decimales de sumar
+    }),
+  })).filter(s => s.items.length);
+}
+
 // Compara la media de los últimos 7 días con la de los 7 anteriores.
 export function trend(weights, today) {
   const mean = (from, to) => {
@@ -111,19 +181,24 @@ export function trend(weights, today) {
 }
 
 // Fecha estimada de llegada al peso meta: con el ritmo real si lo hay; si no, con el déficit.
-export function forecast({ kg, goalKg, trend, deficit, today }) {
+// `up`: la meta es subir de peso, y un superávit es un déficit negativo.
+export function forecast({ kg, goalKg, trend, deficit, today, up = false }) {
   if (!goalKg) return null;
-  if (kg <= goalKg) return { reached: true };
+  if (up ? kg >= goalKg : kg <= goalKg) return { reached: true };
   const perWeek = trend ? -trend.kgPerWeek : deficit * 7 / 7700;
-  if (!(perWeek > 0)) return null;
+  if (!((up ? -perWeek : perWeek) > 0)) return null;
   const days = Math.ceil((kg - goalKg) / perWeek * 7 - 1e-6);
   return days > 730 ? null : { date: addDays(today, days), source: trend ? 'real' : 'plan' };
 }
 
-export function advice(t, days) {
+// Ritmo semanal (%) por encima del cual sobran calorías y por debajo del cual faltan.
+const PACE = { perder: [-0.25, -1], recomponer: [0.25, -1], mantener: [0.25, -0.25], musculo: [0.5, 0.1] };
+
+export function advice(t, days, goal = 'perder') {
   if (!t || days < 14) return null;
-  if (t.pctPerWeek > -0.25) return -100;
-  return t.pctPerWeek < -1 ? 100 : null;
+  const [high, low] = PACE[goal];
+  if (t.pctPerWeek > high) return -100;
+  return t.pctPerWeek < low ? 100 : null;
 }
 
 const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -139,14 +214,16 @@ function isProfile(p) {
     [1.2, 1.375, 1.55, 1.725].includes(p.activity) && [300, 400, 500].includes(p.deficit) &&
     Number.isFinite(p.adjust) && (p.adjustedOn == null || isDate(p.adjustedOn)) &&
     (p.milkWarning === undefined || typeof p.milkWarning === 'boolean') &&
-    (p.goalKg === undefined || (isNum(p.goalKg) && p.goalKg > 0));
+    (p.goalKg === undefined || (isNum(p.goalKg) && p.goalKg > 0)) &&
+    (p.goal === undefined || (isStr(p.goal) && Object.hasOwn(GOALS, p.goal)));
 }
 
 export function validState(x) {
   return isObj(x) && x.version === 1 && (x.profile === null || isProfile(x.profile)) &&
     list(x.entries, e => isStr(e.id) && isDate(e.date) && MEALS.includes(e.meal) && isItem(e)) &&
     list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
-    list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0);
+    list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0) &&
+    (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m]))) && x.plan.length === 7));
 }
 
 export const emptyState = () => ({ version: 1, profile: null, entries: [], meals: [], weights: [] });
