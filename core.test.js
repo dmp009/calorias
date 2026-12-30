@@ -290,7 +290,7 @@ test('ideas escaladas al objetivo', () => {
       items.forEach((item, n) => {
         const unit = idea.items[n][2];
         assert.ok(item.grams > 0, name);
-        if (unit) assert.equal(item.grams % unit, 0, name);
+        if (unit) assert.ok(Math.abs(item.grams / unit - Math.round(item.grams / unit)) < 1e-9, name);
       });
     }
   }

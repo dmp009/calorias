@@ -555,7 +555,7 @@ function ideaCard(idea, meal) {
     const now = items().map(i => ({ ...i, grams: i.grams > 0 ? i.grams : 0 }));
     const t = totals(now);
     portions.textContent = now.map((i, n) => {
-      const unit = base[n][2], count = i.grams / unit;
+      const unit = base[n][2], count = +(i.grams / unit).toFixed(6);
       return `${i.name} ${dec(i.grams)} g` + (count > 0 && Number.isInteger(count) ? ` (${count} ${count === 1 ? 'unidad' : 'unidades'})` : '');
     }).join(' · ');
     summary.textContent = `${fmt(t.kcal)} kcal · P ${fmt(t.protein)} g · C ${fmt(t.carbs)} g · G ${fmt(t.fat)} g`;

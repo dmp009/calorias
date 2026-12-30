@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 11;
+export const VERSION = 12;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -73,7 +73,7 @@ export function scaleIdea(idea, kcal, foods) {
   const factor = (want, list) => clamp(want / totals(list).kcal, 0.4, 1.6);
   const k = factor(kcal, base);
   const fit = round => {
-    const whole = base.map(i => i.unit ? { ...i, grams: i.unit * Math.max(1, round(i.grams * k / i.unit)) } : i);
+    const whole = base.map(i => i.unit ? { ...i, grams: Math.round(10 * i.unit * Math.max(1, round(i.grams * k / i.unit))) / 10 } : i);
     const k2 = factor(kcal - totals(whole.filter(i => i.unit)).kcal, base.filter(i => !i.unit));
     return whole.map(i => {
       const step = i.grams <= 20 ? 1 : 5;
