@@ -911,7 +911,7 @@ function mealPlan(body) {
   const chosen = planDay ?? (new Date(`${date}T12:00`).getDay() + 6) % 7;
   const dishes = Object.keys(THIS_MEAL).map(meal => [meal, planIdea(IDEAS, t, FOODS, meal, plan[chosen][meal])]);
   const sum = totals(dishes.flatMap(([, idea]) => idea.items));
-  // Las porciones no crecen sin límite: con metas altas, o tras cambiar de meta, el día puede no cuadrar.
+  // Las porciones no crecen sin límite: con metas muy altas, o tras cambiar de meta, el día puede no cuadrar.
   const short = [Math.abs(sum.kcal - t.kcal) > 0.06 * t.kcal && `${fmt(Math.abs(sum.kcal - t.kcal))} kcal ${sum.kcal < t.kcal ? 'menos' : 'más'}`,
     sum.protein < 0.95 * t.protein && `${fmt(t.protein - sum.protein)} g menos de proteína`].filter(Boolean).join(' y ');
 
