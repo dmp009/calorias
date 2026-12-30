@@ -222,6 +222,7 @@ export const FOODS = [
 {"name":"Dona sin cobertura","aliases":["donut","rosquilla"],"kcal100":434,"protein100":5.31,"carbs100":47.1,"fat100":24.9,"portions":[{"label":"unidad","grams":40.0}]},
 {"name":"Bizcocho (torta esponjosa)","aliases":["ponqué","pastel","queque"],"kcal100":290,"protein100":5.4,"carbs100":61.0,"fat100":2.7,"portions":[{"label":"porción","grams":38.0}]},
 {"name":"Papas fritas de paquete","aliases":["chips","patatas"],"kcal100":532,"protein100":6.39,"carbs100":53.8,"fat100":34.0,"portions":[{"label":"bolsa grande","grams":227.0},{"label":"unidad","grams":1.3}]},
+{"name":"Papas de tubo crema y cebolla (U)","aliases":["tuiles crème oignon","pringles","chips","patatas"],"kcal100":501,"protein100":4.4,"carbs100":63,"fat100":25,"portions":[{"label":"papa (aprox.)","grams":2},{"label":"porción","grams":30},{"label":"tubo","grams":170}]},
 {"name":"Papas fritas","aliases":["patatas fritas","papas a la francesa"],"kcal100":312,"protein100":3.43,"carbs100":41.4,"fat100":14.7,"portions":[{"label":"porción pequeña","grams":71.0},{"label":"porción mediana","grams":117.0},{"label":"porción grande","grams":154.0}]},
 {"name":"Pizza de queso","aliases":[],"kcal100":271,"protein100":11.9,"carbs100":31.2,"fat100":10.9,"portions":[{"label":"porción","grams":96.0}]},
 {"name":"Pizza de pepperoni, masa gruesa","aliases":[],"kcal100":291,"protein100":11.5,"carbs100":31.8,"fat100":13.1,"portions":[{"label":"porción","grams":113.0}]},

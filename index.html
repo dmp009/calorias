@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://search.openfoodfacts.org https://generativelanguage.googleapis.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
   <title>Calorías</title>
-  <meta name="theme-color" content="#f6f7f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#121414" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#14110f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Calorías">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icons/icon-180.png">
   <link rel="icon" href="./icons/icon-192.png">
@@ -18,11 +18,11 @@
   <main id="view"><noscript>Esta app necesita JavaScript.</noscript></main>
   <div id="toast" role="status" aria-live="polite"></div>
   <nav id="nav" aria-label="Secciones" hidden>
-    <button type="button" data-view="hoy">Hoy</button>
-    <button type="button" data-view="anadir">Añadir</button>
-    <button type="button" data-view="comidas">Comidas</button>
-    <button type="button" data-view="progreso">Progreso</button>
-    <button type="button" data-view="ajustes">Ajustes</button>
+    <button type="button" data-view="hoy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Hoy</button>
+    <button type="button" data-view="comidas"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v8a3 3 0 006 0V3M9 3v18M18 21v-7c-2 0-3-2-3-5s1-6 3-6z"/></svg>Comidas</button>
+    <button type="button" data-view="anadir" class="cam" aria-label="Añadir comida"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13.5" r="3.7"/></svg></button>
+    <button type="button" data-view="progreso"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V5M19 20v-11"/></svg>Progreso</button>
+    <button type="button" data-view="ajustes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>Ajustes</button>
   </nav>
   <script type="module" src="./app.js"></script>
 </body>

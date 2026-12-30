@@ -1,7 +1,8 @@
 // Al cambiar cualquier archivo de la app, subir la versión.
-const CACHE = 'calorias-v12';
-const FILES = ['./', './index.html', './style.css', './app.js', './core.js', './foods.js', './ideas.js', './manifest.webmanifest',
-  './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'calorias-v13';
+const FILES = ['./', './index.html', './style.css', './app.js', './core.js', './foods.js', './ideas.js', './photos.js', './manifest.webmanifest',
+  './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
+  './img/huevo.webp', './img/huevo-mini.webp', './img/pasta.webp', './img/pasta-mini.webp', './img/salmon.webp', './img/salmon-mini.webp', './img/ensalada.webp', './img/ensalada-mini.webp', './img/papas-fritas.webp', './img/papas-fritas-mini.webp'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE)

@@ -1,14 +1,16 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
-  pickItem, hasMilk, forecast, mealBudget, pickIdeas,
+  pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays,
 } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS } from './ideas.js';
+import { getPhoto, putPhoto, deletePhoto, makePhoto } from './photos.js';
 
 const EXPORT_KEY = 'calorias.exported';
 const GEMINI_KEY = 'calorias.gemini';   // aparte del estado: así nunca entra en las copias
 const MEAL_NAMES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena', snack: 'Snack' };
+const TO_MEAL = { desayuno: 'el desayuno', almuerzo: 'el almuerzo', cena: 'la cena', snack: 'el snack' };
 const THIS_MEAL = { desayuno: 'este desayuno', almuerzo: 'este almuerzo', cena: 'esta cena' };
 const REASONS = {
   menor: 'Eres menor de 18: te muestro mantenimiento. Consulta con un profesional antes de hacer déficit.',
@@ -31,6 +33,13 @@ let shownDate = localDate();
 let addMode = 'buscar';
 let mealsMode = 'ideas';
 let ideaMeal = null;   // null = según la hora
+let addMeal = null;   // null = según la hora
+let memo = {};   // página de Hoy: { date, i }
+let progDay = null, progMonth = null;   // null = hoy
+let detail = null;   // diálogo de una comida abierto
+let urls = [];   // [url, elemento] de fotos propias, para liberarlas
+let shownKcal = 0, countFrame;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const day = () => selectedDay ?? localDate();
 
 /* ---------- utilidades de pantalla: todo texto entra como nodo de texto ---------- */
@@ -53,13 +62,15 @@ const card = (...kids) => h('section', { class: 'card' }, ...kids);
 const form = (onsubmit, ...kids) => h('form', { novalidate: true, onsubmit: e => { e.preventDefault(); onsubmit(); } }, ...kids);
 
 let toastTimer;
+const toastBox = document.getElementById('toast');
 function toast(message, action) {
-  const box = document.getElementById('toast');
-  const close = () => box.replaceChildren();
+  const close = () => toastBox.replaceChildren();
   clearTimeout(toastTimer);
-  box.replaceChildren(h('div', {}, h('span', {}, message),
+  // Un diálogo modal tapa el resto de la página: el aviso tiene que ir dentro.
+  (document.querySelector('dialog[open]') ?? document.body).append(toastBox);
+  toastBox.replaceChildren(h('div', {}, h('span', {}, message),
     action ? button(action.label, () => { close(); action.run(); }) : button('Cerrar', close)));
-  toastTimer = setTimeout(close, 8000);
+  toastTimer = setTimeout(close, action ? 8000 : 4000);
 }
 
 // Guarda una copia modificada; si falla, el estado y lo escrito en pantalla quedan como estaban.
@@ -94,13 +105,59 @@ const goal = (profile = state.profile) => target(profile, lastWeight(), new Date
 function addEntries(items, meal, message) {
   const date = day();
   const ok = commit(s => s.entries.push(...items.map(item => ({ id: newId(), date, meal, ...pickItem(item) }))));
-  if (ok) toast(message ?? `Añadido a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(date).toLowerCase()}).`);
-  return ok;
+  if (!ok) return false;
+  memo = { date, i: MEALS.indexOf(meal) };
+  toast(message ?? `Añadido a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(date).toLowerCase()}).`);
+  return date;
 }
 
 const itemKcal = i => totals([i]).kcal;
 const milkNote = (name, tag = 'p') => state.profile?.milkWarning !== false && hasMilk(name)
   ? h(tag, { class: 'warn' }, 'Puede llevar leche con lactosa') : null;
+
+const byKcal = items => [...items].sort((a, b) => itemKcal(b) - itemKcal(a));
+function mealTitle(items) {
+  const names = [...new Set(byKcal(items).map(i => i.name.replace(/ \([^)]*\)$/, '')))];   // sin la marca entre paréntesis
+  return names.length <= 2 ? names.join(' y ') : `${names[0]}, ${names[1]} y ${names.length - 2} más`;
+}
+
+/* ---------- portadas ---------- */
+
+// Borrar una comida espera a la foto que se esté guardando: si no, reaparecería después.
+let savingPhoto = Promise.resolve();
+const storePhoto = (key, file, { replace }) => {
+  const job = (async () => {
+    if (replace || !await getPhoto(key)) await putPhoto(key, await makePhoto(file));
+  })();
+  savingPhoto = job.catch(() => {});
+  return job;
+};
+
+const track = (blob, el) => {
+  const url = URL.createObjectURL(blob);
+  urls.push([url, el]);
+  return url;
+};
+
+// Primero la imagen de ejemplo (o el fondo liso) y, si hay foto propia, la sustituye al llegar.
+function cover(el, date, meal, items, { mini, words, foot } = {}) {
+  const key = coverFor(items);
+  let note, texture;
+  if (key) {
+    el.style.backgroundImage = `url("./img/${key}${mini ? '-mini' : ''}.webp")`;
+    foot?.append(note = h('span', { class: 'sample' }, 'Imagen orientativa'));
+  } else {
+    el.classList.add('plain');
+    if (words) el.append(texture = h('span', { class: 'words', 'aria-hidden': 'true' }, byKcal(items).slice(0, 4).map(i => h('span', {}, i.name))));
+  }
+  getPhoto(`${date}|${meal}`).then(photo => {
+    if (!photo || !el.isConnected) return;
+    el.style.backgroundImage = `url("${track(mini ? photo.mini : photo.full, el)}")`;
+    el.classList.remove('plain');
+    note?.remove();
+    texture?.remove();
+  });
+}
 
 /* ---------- navegación ---------- */
 
@@ -112,6 +169,8 @@ function show(name) {
     else b.removeAttribute('aria-current');
   }
   shownDate = localDate();
+  urls = urls.filter(([url, el]) => detail?.contains(el) || URL.revokeObjectURL(url));
+  view.className = current === 'hoy' ? 'hoy' : '';
   view.replaceChildren();
   ({ hoy: viewToday, anadir: viewAdd, comidas: viewMeals, progreso: viewProgress, ajustes: viewSettings })[current]();
   window.scrollTo(0, 0);
@@ -126,29 +185,24 @@ const svgEl = (tag, attrs, text) => {
   return n;
 };
 
-// El texto del centro va aparte del anillo para que el lector de pantalla lo lea.
-function ring(left, pct) {
-  const circle = (cls, attrs = {}) => svgEl('circle', { class: cls, cx: 60, cy: 60, r: 52, ...attrs });
-  const svg = svgEl('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' });
-  svg.append(circle('track'));
-  if (pct) svg.append(circle('fill', { pathLength: 100, 'stroke-dasharray': `${pct} 100`, transform: 'rotate(-90 60 60)' }));
-  return h('div', { class: 'ring' },
-    h('div', { role: 'progressbar', 'aria-label': 'Calorías consumidas', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, svg),
-    h('div', { class: 'center' }, left >= 0 ? [h('div', { class: 'big' }, fmt(left)), h('p', {}, 'kcal restantes')]
-      : [h('p', {}, 'Te has pasado por'), h('div', { class: 'big' }, fmt(-left)), h('p', {}, 'kcal')]));
+function count(el, to) {
+  cancelAnimationFrame(countFrame);
+  const from = shownKcal, start = performance.now();
+  const frame = now => {
+    const p = calm.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 600));
+    shownKcal = from + (to - from) * (1 - (1 - p) ** 3);
+    el.textContent = fmt(Math.abs(Math.round(shownKcal)));
+    if (p < 1) countFrame = requestAnimationFrame(frame);
+  };
+  frame(start);
 }
 
-function macroCard(key, label, grams, goalGrams) {
-  const pct = grams === null || !goalGrams ? 0 : Math.min(100, Math.round(grams / goalGrams * 100));
-  return h('section', { class: `card macro ${key}` }, h('h2', {}, label),
-    h('p', { class: 'value' }, grams === null ? 'sin dato' : `${fmt(grams)} g`),
-    h('p', { class: 'muted' }, `de ${fmt(goalGrams)} g`),
-    h('div', { class: 'bar', 'aria-hidden': 'true' }, h('div', { style: `width:${pct}%` })));
-}
+let goPage = () => {};
 
 function viewToday() {
   const date = day();
   const entries = state.entries.filter(e => e.date === date);
+  const lists = MEALS.map(m => entries.filter(e => e.meal === m));
   const t = goal(), sum = totals(entries);
   const left = Math.round(t.kcal - sum.kcal);
   const pct = Math.min(100, Math.round(sum.kcal / t.kcal * 100));
@@ -159,95 +213,299 @@ function viewToday() {
     selectedDay = d >= localDate() ? null : d;
     show('hoy');
   };
+  const add = meal => { addMeal = meal; show('anadir'); };
+  if (memo.date !== date) {
+    const last = lists.findLastIndex(l => l.length);
+    memo = { date, i: last >= 0 ? last : MEALS.indexOf(defaultMeal()) };
+  }
 
-  view.append(
-    h('div', { class: 'row between' },
+  const pages = MEALS.map((meal, i) => {
+    const list = lists[i];
+    if (!list.length) {
+      return h('div', { class: 'page plain' }, h('div', { class: 'cap' },
+        h('small', {}, MEAL_NAMES[meal]), h('b', {}, 'Aún sin registrar'),
+        h('div', { class: 'row' }, button(`Añadir ${TO_MEAL[meal]}`, () => add(meal), { class: 'primary' }),
+          meal !== 'snack' && button('¿Qué como?', () => { mealsMode = 'ideas'; ideaMeal = meal; show('comidas'); }))));
+    }
+    const pic = h('span', { class: 'pic' });
+    const milky = list.find(e => hasMilk(e.name));
+    const foot = h('span', { class: 'cap' }, h('small', {}, MEAL_NAMES[meal]), h('b', {}, mealTitle(list)),
+      h('span', {}, `${fmt(totals(list).kcal)} kcal`), milky && milkNote(milky.name, 'span'));
+    cover(pic, date, meal, list, { words: true, foot });
+    return button([pic, foot], () => openDetail(date, meal), { class: 'page' });
+  });
+
+  const segments = lists.map(list => h('i', { style: `flex-grow:${totals(list).kcal}` }));
+  const thumbs = MEALS.map((meal, i) => {
+    const list = lists[i];
+    const pic = h('span', { class: 'thumb' }, list.length ? null : '+');
+    if (list.length) cover(pic, date, meal, list, { mini: true });
+    return button([pic, h('span', {}, MEAL_NAMES[meal]), h('b', {}, list.length ? fmt(totals(list).kcal) : 'Añadir')], () => {
+      if (!list.length) return add(meal);
+      if (memo.i === i) openDetail(date, meal);
+      else goPage(i);
+    });
+  });
+  const mark = i => {
+    memo.i = i;
+    segments.forEach((s, n) => s.classList.toggle('on', n === i));
+    thumbs.forEach((b, n) => b.toggleAttribute('aria-current', n === i));
+  };
+
+  const pager = h('div', { class: 'pager', onscroll: () => {
+    const w = pager.clientWidth;
+    if (!w) return;
+    const x = pager.scrollLeft / w;
+    if (!calm.matches) pages.forEach((p, i) => { const pic = p.querySelector('.pic'); if (pic) pic.style.transform = `translateX(${(x - i) * 9}%)`; });
+    const n = Math.max(0, Math.min(MEALS.length - 1, Math.round(x)));
+    if (n !== memo.i) mark(n);
+  } }, pages);
+  goPage = (i, behavior = calm.matches ? 'instant' : 'smooth') =>
+    pager.scrollTo({ left: Math.max(0, Math.min(MEALS.length - 1, i)) * pager.clientWidth, behavior });
+
+  const number = h('b');
+  const macro = (label, grams, goalGrams) => h('div', {}, h('span', {}, label),
+    h('p', {}, h('strong', {}, grams === null ? 'sin dato' : fmt(grams)), ` / ${fmt(goalGrams)} g`));
+
+  view.append(...[
+    h('div', { class: 'datebar' },
       button('‹', () => move(-1), { 'aria-label': 'Día anterior' }),
       h('h1', {}, dateLabel(date)),
       button('›', () => move(1), { 'aria-label': 'Día siguiente', disabled: date >= localDate() })),
-    h('section', { class: 'card hero' }, ring(left, pct),
-      h('p', { class: 'muted' }, `${fmt(sum.kcal)} de ${fmt(t.kcal)} kcal`)),
-    h('div', { class: 'macros' },
-      macroCard('carbs', 'Carbohidratos', known('carbs100', sum.carbs), t.carbs),
-      macroCard('protein', 'Proteína', sum.protein, t.protein),
-      macroCard('fat', 'Grasa', known('fat100', sum.fat), t.fat)),
-  );
-  if (sum.missing) {
-    view.append(h('p', { class: 'muted' }, `Carbohidratos y grasa: faltan en ${sum.missing} ${sum.missing === 1 ? 'alimento' : 'alimentos'}.`));
-  }
-  if (backupDue()) {
-    view.append(h('section', { class: 'card notice' },
+    pager,
+    backupDue() && h('div', { class: 'band' },
       h('p', {}, 'Hace más de 30 días que no guardas una copia de tus datos.'),
-      button('Ir a la copia de seguridad', () => show('ajustes'))));
-  }
-  if (!entries.length) view.append(h('p', { class: 'muted' }, 'Todavía no hay nada registrado este día.'));
-  for (const meal of MEALS) {
-    const list = entries.filter(e => e.meal === meal);
-    if (list.length) view.append(mealGroup(meal, list));
-  }
-  view.append(h('div', { class: 'row' },
-    button('Añadir comida', () => show('anadir'), { class: 'primary grow' }),
-    button('¿Qué como?', () => { mealsMode = 'ideas'; ideaMeal = null; show('comidas'); })));
+      button('Ir a la copia de seguridad', () => show('ajustes'))),
+    h('div', { class: 'low' },
+      h('p', { class: 'big' }, number, h('span', {}, left < 0 ? 'kcal de más' : 'kcal te quedan', h('br'), `de ${fmt(t.kcal)}`)),
+      h('div', { class: 'seg', role: 'progressbar', 'aria-label': 'Calorías consumidas', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct },
+        segments, h('i', { class: 'rest', style: `flex-grow:${Math.max(0, left)}` })),
+      h('div', { class: 'mac' }, macro('Proteína', sum.protein, t.protein),
+        macro('Carbohidratos', known('carbs100', sum.carbs), t.carbs), macro('Grasa', known('fat100', sum.fat), t.fat)),
+      sum.missing ? h('p', { class: 'muted' }, `Carbohidratos y grasa: faltan en ${sum.missing} ${sum.missing === 1 ? 'alimento' : 'alimentos'}.`) : null,
+      h('div', { class: 'day' }, thumbs)),
+  ].filter(Boolean));
+  count(number, left);
+  mark(memo.i);
+  goPage(memo.i, 'instant');
+  pager.dispatchEvent(new Event('scroll'));
 }
 
-function mealGroup(meal, list) {
-  const saveBox = h('div');
-  const openSave = () => {
-    const name = h('input', { type: 'text', value: MEAL_NAMES[meal], maxlength: 60 });
-    saveBox.replaceChildren(form(() => {
-      const n = name.value.trim();
-      if (!n) return toast('Escribe un nombre para la comida.');
-      const items = list.map(pickItem);
-      if (commit(s => s.meals.push({ id: newId(), name: n, items }))) {
-        saveBox.replaceChildren();
-        toast('Guardada en Comidas.');
-      }
-    }, field('Nombre de la comida', name), h('button', { type: 'submit', class: 'primary' }, 'Guardar')));
-    name.focus();
+/* ---------- detalle de una comida ---------- */
+
+function openDetail(date, meal) {
+  const list = state.entries.filter(e => e.date === date && e.meal === meal);
+  if (!list.length || detail) return;
+  const key = `${date}|${meal}`;
+  const changed = {};   // id → gramos, solo lo que la persona ha movido: lo demás no se redondea
+  const gramsOf = e => e.id in changed ? changed[e.id] : e.grams;
+  const draft = () => list.map(e => ({ ...e, grams: gramsOf(e) > 0 ? gramsOf(e) : 0 }));
+  let selected = 0, max = 500, expected = null;
+
+  const dlg = h('dialog', { class: 'det', 'aria-label': `${MEAL_NAMES[meal]}, ${dateLabel(date)}` });
+  const close = () => {
+    document.body.append(toastBox);   // antes de quitar el diálogo, para no perder el aviso
+    if (dlg.open) dlg.close();
+    dlg.remove();
+    if (detail === dlg) detail = null;
   };
-  return card(
-    h('div', { class: 'row between' }, h('h2', {}, MEAL_NAMES[meal]), h('span', { class: 'muted' }, `${fmt(totals(list).kcal)} kcal`)),
-    h('ul', {}, list.map(entryRow)),
-    h('div', { class: 'row' }, button('Guardar como comida', openSave),
-      button('Borrar todo', () => removeEntries(list, `${MEAL_NAMES[meal]}: todo borrado.`), { 'aria-label': `Borrar todo: ${MEAL_NAMES[meal]}` })),
-    saveBox);
+  dlg.addEventListener('close', close);
+
+  const heading = h('h2', {}, mealTitle(list)), kcal = h('b'), info = h('p', { class: 'muted center' }), warn = h('div');
+  const input = numberInput('', { 'aria-label': 'Gramos' });
+  const scale = h('div');
+  const rail = h('div', { class: 'rail', role: 'slider', tabindex: '0', 'aria-label': 'Regla de gramos', 'aria-valuemin': 0 }, scale);
+  const saveGrams = () => Object.values(changed).every(g => g > 0)
+    ? commit(s => { for (const e of s.entries) if (e.id in changed) e.grams = changed[e.id]; })
+    : toast('Todos los gramos deben ser mayores que 0.');
+  const saveButton = button('', () => {
+    if (!saveGrams()) return;
+    close();
+    show('hoy');
+  }, { class: 'primary' });
+
+  const paint = () => {
+    const entry = list[selected], g = gramsOf(entry);
+    const now = draft();
+    const left = Math.round(goal().kcal - totals(state.entries.filter(e => e.date === date && !list.some(x => x.id === e.id))).kcal - totals(now).kcal);
+    kcal.textContent = `${fmt(totals(now).kcal)} kcal`;
+    info.textContent = `g de ${entry.name}: ${fmt(itemKcal(now[selected]))} kcal`;
+    saveButton.textContent = left < 0 ? `Guardar, ${fmt(-left)} kcal de más` : `Guardar, te quedan ${fmt(left)}`;
+    rail.setAttribute('aria-valuemax', max);
+    rail.setAttribute('aria-valuenow', g);
+    rail.setAttribute('aria-valuetext', `${dec(g)} gramos`);
+  };
+  const sync = () => {
+    const g = gramsOf(list[selected]);
+    max = Math.max(max, Math.ceil(g * 1.5 / 100) * 100);
+    scale.style.setProperty('--w', `${max * 2}px`);
+    rail.scrollLeft = g * 2;
+    expected = rail.scrollLeft;
+  };
+  const set = (g, from) => {
+    changed[list[selected].id] = Math.max(0, g);
+    if (from !== input) input.value = dec(Math.max(0, g));
+    if (from !== rail) sync();
+    paint();
+  };
+  const step = n => set(Math.max(0, gramsOf(list[selected]) + n));
+  const chips = list.map((e, i) => button(e.name, () => choose(i)));
+  const choose = i => {
+    rail.style.overflowX = 'hidden';   // corta la inercia para que no mueva el alimento nuevo
+    selected = i;
+    max = 500;
+    input.value = dec(gramsOf(list[i]));
+    sync();
+    rail.style.overflowX = '';
+    chips.forEach((c, n) => c.setAttribute('aria-pressed', String(n === i)));
+    warn.replaceChildren(milkNote(list[i].name) ?? '');
+    paint();
+  };
+  rail.addEventListener('scroll', () => {
+    const x = rail.scrollLeft;
+    // El desplazamiento que provoca el propio código no cambia los gramos.
+    if (expected !== null && Math.abs(x - expected) < 1) return;
+    expected = null;
+    const g = Math.round(x / 2);
+    if (g !== Math.round(gramsOf(list[selected]))) set(g, rail);
+  });
+  rail.addEventListener('keydown', e => {
+    const n = { ArrowLeft: -5, ArrowRight: 5 }[e.key];
+    if (n) { e.preventDefault(); step(n); }
+  });
+  input.addEventListener('input', () => set(parseNum(input.value) ?? 0, input));
+
+  const photo = h('div', { class: 'photo' }, h('div', { class: 'pic' }));
+  const paintPhoto = () => {
+    const pic = h('div', { class: 'pic' });
+    photo.firstChild.replaceWith(pic);
+    cover(pic, date, meal, list, { words: true, foot: pic });
+  };
+  let y0 = null;
+  const release = () => { y0 = null; dlg.style.transform = ''; };
+  photo.addEventListener('pointerdown', e => { y0 = e.clientY; photo.setPointerCapture(e.pointerId); });
+  photo.addEventListener('pointermove', e => { if (y0 !== null) dlg.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; });
+  photo.addEventListener('pointerup', e => {
+    if (y0 === null) return;
+    if (e.clientY - y0 > 110) close();
+    else release();
+  });
+  photo.addEventListener('pointercancel', release);
+
+  const removePhoto = button('Quitar foto', async () => {
+    const old = await getPhoto(key);
+    try { await deletePhoto(key); } catch { return toast('No se pudo quitar la foto.'); }
+    refresh();
+    toast('Foto quitada.', { label: 'Deshacer', run: () => old && putPhoto(key, old).then(refresh, () => toast('No se pudo recuperar la foto.')) });
+  }, { hidden: true });
+  const refresh = async () => {
+    paintPhoto();
+    removePhoto.hidden = !await getPhoto(key);
+    show(current);
+  };
+  getPhoto(key).then(p => { removePhoto.hidden = !p; });
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  file.addEventListener('change', async () => {
+    const chosen = file.files[0];
+    file.value = '';
+    if (!chosen) return;
+    try { await storePhoto(key, chosen, { replace: true }); } catch { return toast('No se pudo guardar la foto. Prueba con otra.'); }
+    refresh();
+    toast('Foto guardada.');
+  });
+
+  const saveBox = h('div');
+  const menu = h('div', { class: 'menu card', hidden: true },
+    button('Añadir alimento', () => {
+      if (!saveGrams()) return;
+      selectedDay = date >= localDate() ? null : date;
+      addMeal = meal;
+      close();
+      show('anadir');
+    }),
+    button('Hacer o elegir foto', () => { openMenu(false); file.click(); }),
+    removePhoto,
+    button('Guardar como comida', () => {
+      openMenu(false);
+      const name = h('input', { type: 'text', value: MEAL_NAMES[meal], maxlength: 60 });
+      saveBox.replaceChildren(form(() => {
+        const n = name.value.trim();
+        if (!n) return toast('Escribe un nombre para la comida.');
+        if (!list.every(e => !(e.id in changed) || changed[e.id] > 0)) return toast('Todos los gramos deben ser mayores que 0.');
+        const items = list.map(e => pickItem({ ...e, grams: gramsOf(e) }));
+        if (commit(s => s.meals.push({ id: newId(), name: n, items }))) {
+          saveBox.replaceChildren();
+          toast('Guardada en Comidas.');
+        }
+      }, field('Nombre de la comida', name), h('button', { type: 'submit', class: 'primary' }, 'Guardar')));
+      name.focus();
+    }),
+    button('Borrar todo', () => {
+      if (removeEntries(list, `${MEAL_NAMES[meal]}: todo borrado.`)) close();
+    }, { 'aria-label': `Borrar todo: ${MEAL_NAMES[meal]}` }));
+  const more = button('⋯', () => openMenu(menu.hidden), { class: 'rnd more', 'aria-label': 'Más opciones', 'aria-expanded': 'false' });
+  const openMenu = on => { menu.hidden = !on; more.setAttribute('aria-expanded', String(on)); };
+
+  dlg.append(photo, button('✕', close, { class: 'rnd shut', 'aria-label': 'Cerrar' }), more, menu, file,
+    h('div', { class: 'ed' },
+      h('div', { class: 'row between head' }, h('div', { class: 'grow' }, h('p', { class: 'muted' }, MEAL_NAMES[meal]), heading), kcal),
+      warn, saveBox,
+      h('div', { class: 'chips', role: 'group', 'aria-label': 'Alimentos' }, chips),
+      h('div', { class: 'ruler' }, rail),
+      h('div', { class: 'gr' }, button('−5', () => step(-5), { 'aria-label': 'Menos 5 gramos' }), input,
+        button('+5', () => step(5), { 'aria-label': 'Más 5 gramos' })),
+      info,
+      h('div', { class: 'two' }, button('Quitar', () => {
+        const { id } = list[selected];
+        const rest = Object.fromEntries(Object.entries(changed).filter(([other, g]) => other !== id && g > 0));
+        if (removeEntries([list[selected]], 'Registro borrado.', rest)) close();
+      }), saveButton)));
+  document.body.append(dlg);
+  detail = dlg;
+  dlg.showModal();
+  choose(0);   // con el diálogo ya abierto: antes la regla no se puede desplazar
+  paintPhoto();
 }
 
-function entryRow(entry) {
-  const li = h('li');
-  const row = button('', () => {
-    if (li.children.length > 1) return li.lastChild.remove();
-    const grams = numberInput(dec(entry.grams));
-    li.append(form(() => {
-      const g = parseNum(grams.value);
-      if (!(g > 0)) return toast('Escribe los gramos (mayor que 0).');
-      if (commit(s => { s.entries.find(e => e.id === entry.id).grams = g; })) show('hoy');
-    }, field('Gramos', grams), h('div', { class: 'row' },
-      h('button', { type: 'submit', class: 'primary' }, 'Guardar'),
-      button('Borrar', () => removeEntries([entry], 'Registro borrado.')))));
-  }, { class: 'item' });
-  row.append(h('span', {}, entry.name, h('br'), h('span', { class: 'muted' }, `${nf1.format(entry.grams)} g`), milkNote(entry.name, 'span')),
-    h('span', {}, `${fmt(itemKcal(entry))} kcal`));
-  li.append(row);
-  return li;
-}
-
-function removeEntries(list, message) {
+// `changes` (id → gramos) se guarda en el mismo paso; Deshacer deja los registros como estaban.
+function removeEntries(list, message, changes = {}) {
   const ids = new Set(list.map(e => e.id));
-  const removed = state.entries.map((entry, index) => ({ entry, index })).filter(r => ids.has(r.entry.id));
-  if (!commit(s => { s.entries = s.entries.filter(e => !ids.has(e.id)); })) return;
+  const before = state.entries.map((entry, index) => ({ entry, index })).filter(r => ids.has(r.entry.id) || r.entry.id in changes);
+  const ok = commit(s => {
+    for (const e of s.entries) if (e.id in changes) e.grams = changes[e.id];
+    s.entries = s.entries.filter(e => !ids.has(e.id));
+  });
+  if (!ok) return false;
+  // Una comida vacía pierde su foto, pero se retiene para Deshacer.
+  const photos = [...new Set(list.map(e => `${e.date}|${e.meal}`))]
+    .filter(key => !state.entries.some(e => `${e.date}|${e.meal}` === key))
+    .map(key => [key, savingPhoto.then(() => getPhoto(key)).then(async photo => {
+      if (photo) await deletePhoto(key).catch(() => {});
+      return photo;
+    })]);
   show('hoy');
-  toast(message, { label: 'Deshacer', run: () => {
-    if (commit(s => removed.forEach(r => s.entries.splice(r.index, 0, r.entry)))) show(current);
+  toast(message, { label: 'Deshacer', run: async () => {
+    if (!commit(s => before.forEach(({ entry, index }) => {
+      const at = s.entries.findIndex(e => e.id === entry.id);
+      if (at < 0) s.entries.splice(index, 0, entry);
+      else s.entries[at] = entry;
+    }))) return;
+    for (const [key, saved] of photos) {
+      const photo = await saved;
+      if (photo && !await getPhoto(key)) await putPhoto(key, photo).catch(() => toast('Los registros volvieron, pero la foto no.'));
+    }
+    show(current);
   } });
+  return true;
 }
 
 /* ---------- Añadir ---------- */
 
 function viewAdd() {
-  const meal = mealSelect();
+  const meal = mealSelect(addMeal ?? defaultMeal());
+  meal.addEventListener('change', () => { addMeal = meal.value; });
   const body = h('div');
-  const modes = { buscar: ['Buscar', addSearch], foto: ['Foto', addPhoto], mano: ['A mano', addManual] };
+  const modes = { foto: ['Foto', addPhoto], buscar: ['Buscar', addSearch], mano: ['A mano', addManual] };
   const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Forma de añadir' });
   const open = key => {
     addMode = key;
@@ -404,10 +662,13 @@ function directPhoto(review, result) {
       button('Configurar en Ajustes', () => show('ajustes')));
   }
   const buttons = [];
-  const analyze = async getImage => {
+  const analyze = async (getImage, file) => {
     buttons.forEach(b => { b.disabled = true; });
     const status = h('p', { role: 'status' }, 'Analizando la foto…');
-    result.replaceChildren(status);
+    const shot = h('img', { class: 'shot', alt: 'Foto elegida' });
+    result.replaceChildren(shot, status);
+    shot.onerror = () => { shot.hidden = true; };
+    shot.src = track(file, shot);
     let image, used;
     try {
       image = await getImage();
@@ -420,11 +681,11 @@ function directPhoto(review, result) {
         status.textContent = 'Gemini está ocupado. Reintentando…';
         return new Promise(r => setTimeout(r, ms));
       });
-      review(parseGemini(reply), used);
+      review(parseGemini(reply), used, file);
     } catch (e) {
-      result.replaceChildren(h('p', { role: 'alert' }, e.message),
+      result.replaceChildren(shot, h('p', { role: 'alert' }, e.message),
         e.details ? h('p', { class: 'muted' }, `Detalle (versión ${VERSION}): ${e.details.join(' · ')}`) : '',
-        image ? button('Reintentar con la misma foto', () => analyze(() => image)) : '', h('p'));
+        image ? button('Reintentar con la misma foto', () => analyze(() => image, file)) : '', h('p'));
     }
     buttons.forEach(b => { b.disabled = false; });
   };
@@ -433,7 +694,7 @@ function directPhoto(review, result) {
     input.addEventListener('change', () => {
       const file = input.files[0];
       input.value = '';
-      if (file) analyze(() => photoToJpeg(file));
+      if (file) analyze(() => photoToJpeg(file), file);
     });
     const b = button(label, () => input.click(), { class: cls });
     buttons.push(b);
@@ -464,7 +725,7 @@ function addPhoto(body, meal) {
       result.replaceChildren(h('p', { role: 'alert' }, e.message));
     }
   };
-  const review = (items, model) => {
+  const review = (items, model, file) => {
     const rows = items.map(item => {
       const grams = numberInput(dec(item.grams));
       const info = h('span', { class: 'muted' });
@@ -476,15 +737,23 @@ function addPhoto(body, meal) {
         h('div', { class: 'row between' }, info, button('Quitar', () => { row.removed = true; li.remove(); }, { 'aria-label': `Quitar ${item.name}` })), h('p'));
       return Object.assign(row, { li });
     });
-    result.replaceChildren(card(h('h2', {}, 'Estimación: revisa los gramos'), model ? h('p', { class: 'muted' }, `Analizado con ${model}`) : '', form(() => {
+    const shot = file && h('img', { class: 'shot', alt: 'Foto elegida' });
+    if (shot) shot.src = track(file, shot);
+    result.replaceChildren(...[shot, card(h('h2', {}, 'Estimación: revisa los gramos'), model ? h('p', { class: 'muted' }, `Analizado con ${model}`) : '', form(() => {
       const chosen = rows.filter(r => !r.removed).map(r => ({ ...r.item, grams: parseNum(r.grams.value) }));
       if (!chosen.length) return toast('No queda ningún alimento.');
       if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
-      if (addEntries(chosen, meal.value)) {
-        result.replaceChildren();
-        paste.value = '';
-      }
-    }, h('ul', {}, rows.map(r => r.li)), h('button', { type: 'submit', class: 'primary' }, 'Guardar'))));
+      const date = addEntries(chosen, meal.value);
+      if (!date) return;
+      result.replaceChildren();
+      paste.value = '';
+      if (!file) return;
+      const key = `${date}|${meal.value}`;
+      show('hoy');
+      storePhoto(key, file, { replace: false }).then(
+        () => { if (current === 'hoy') show('hoy'); },
+        () => toast('La comida se guardó, pero la foto no.'));
+    }, h('ul', {}, rows.map(r => r.li)), h('button', { type: 'submit', class: 'primary' }, 'Guardar')))].filter(Boolean));
   };
 
   body.append(directPhoto(review, result), result, h('details', { class: 'card', open: !geminiKey() },
@@ -539,12 +808,17 @@ function mealIdeas(body) {
       start = (start + 3) % ideas.length;
       draw();
       const title = list.querySelector('h2');
-      title.scrollIntoView({ block: 'start' });
+      list.firstChild.scrollIntoView({ block: 'start' });
       title.focus({ preventScroll: true });
     }, { class: 'grow' })),
     h('p', { class: 'muted' }, 'Porciones aproximadas, con el peso ya cocinado salvo que el nombre diga lo contrario. Datos de USDA FoodData Central y etiquetas de productos.'),
   ].filter(Boolean));
 }
+
+const thumb = items => {
+  const key = coverFor(items);
+  return key && h('img', { class: 'cardpic', src: `./img/${key}.webp`, alt: '', loading: 'lazy' });
+};
 
 function ideaCard(idea, meal) {
   const base = IDEAS.find(i => i.name === idea.name).items;
@@ -567,7 +841,7 @@ function ideaCard(idea, meal) {
     fields.hidden = !fields.hidden;
     edit.setAttribute('aria-expanded', String(!fields.hidden));
   }, { 'aria-expanded': 'false', 'aria-label': `Cambiar gramos: ${idea.name}` });
-  return card(form(() => {
+  return card(thumb(idea.items), form(() => {
     const chosen = items();
     if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
     if (addEntries(chosen, meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) show('hoy');
@@ -582,7 +856,7 @@ function savedMeals(body) {
   for (const saved of state.meals) {
     const meal = mealSelect();
     const inputs = saved.items.map(i => numberInput(dec(i.grams)));
-    body.append(card(h('h2', {}, saved.name), h('p', { class: 'muted' }, `${fmt(totals(saved.items).kcal)} kcal`),
+    body.append(card(thumb(saved.items), h('h2', {}, saved.name), h('p', { class: 'muted' }, `${fmt(totals(saved.items).kcal)} kcal`),
       form(() => {
         const items = saved.items.map((i, n) => ({ ...i, grams: parseNum(inputs[n].value) }));
         if (items.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
@@ -605,13 +879,100 @@ function weightChart(points, today) {
   const min = Math.min(...kgs) - 0.5, max = Math.max(...kgs) + 0.5;
   const x = d => 40 + (29 - daysBetween(d, today)) * (290 / 29);
   const y = kg => 10 + (max - kg) / (max - min) * 120;
-  const svg = svgEl('svg', { viewBox: '0 0 340 160', role: 'img', 'aria-label': `Peso de los últimos 30 días: de ${nf1.format(kgs[0])} a ${nf1.format(kgs.at(-1))} kg` });
-  svg.append(
+  const line = points.map(p => `${x(p.date)},${y(p.kg)}`).join(' ');
+  const svg = svgEl('svg', { class: 'chart', viewBox: '0 0 340 160', role: 'slider', tabindex: '0', 'aria-label': 'Peso de los últimos 30 días',
+    'aria-valuemin': 1, 'aria-valuemax': points.length });
+  const rule = svgEl('line', { y1: 4, y2: 134 }), dot = svgEl('circle', { r: 7, class: 'now' });
+  const gradient = svgEl('linearGradient', { id: 'area', x1: 0, y1: 0, x2: 0, y2: 1 });
+  gradient.append(svgEl('stop', { 'stop-color': '#f0b08c', 'stop-opacity': '.4' }), svgEl('stop', { offset: 1, 'stop-color': '#f0b08c', 'stop-opacity': 0 }));
+  svg.append(gradient,
     svgEl('text', { x: 0, y: 14 }, nf1.format(max)), svgEl('text', { x: 0, y: 134 }, nf1.format(min)),
     svgEl('text', { x: 40, y: 156 }, 'Hace 30 días'), svgEl('text', { x: 330, y: 156, 'text-anchor': 'end' }, 'Hoy'),
-    svgEl('polyline', { points: points.map(p => `${x(p.date)},${y(p.kg)}`).join(' ') }),
-    ...points.map(p => svgEl('circle', { cx: x(p.date), cy: y(p.kg), r: 3 })));
-  return svg;
+    svgEl('polygon', { fill: 'url(#area)', points: `${x(points[0].date)},140 ${line} ${x(points.at(-1).date)},140` }),
+    svgEl('polyline', { points: line }),
+    ...points.map(p => svgEl('circle', { cx: x(p.date), cy: y(p.kg), r: 3 })), rule, dot);
+  const readout = h('p', { class: 'readout' });
+  let at;
+  const pick = i => {
+    at = Math.max(0, Math.min(points.length - 1, i));
+    const p = points[at], diff = p.kg - kgs[0];
+    rule.setAttribute('x1', x(p.date)); rule.setAttribute('x2', x(p.date));
+    dot.setAttribute('cx', x(p.date)); dot.setAttribute('cy', y(p.kg));
+    const text = `${dateLabel(p.date)}: ${nf1.format(p.kg)} kg (${diff > 0 ? '+' : ''}${nf1.format(diff)} kg desde el primero)`;
+    readout.textContent = text;
+    svg.setAttribute('aria-valuenow', at + 1);
+    svg.setAttribute('aria-valuetext', text);
+  };
+  const touch = e => {
+    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * 340;
+    pick(points.reduce((best, p, i) => Math.abs(x(p.date) - px) < Math.abs(x(points[best].date) - px) ? i : best, 0));
+  };
+  svg.addEventListener('pointerdown', e => { svg.setPointerCapture(e.pointerId); touch(e); });
+  svg.addEventListener('pointermove', e => { if (e.buttons) touch(e); });
+  svg.addEventListener('keydown', e => {
+    const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (n) { e.preventDefault(); pick(at + n); }
+  });
+  pick(points.length - 1);
+  return [readout, svg];
+}
+
+// Portada del día elegido y calendario del mes con las miniaturas de cada día.
+function progressDays() {
+  const today = localDate();
+  const byDay = state.entries.reduce((map, e) => map.set(e.date, [...map.get(e.date) ?? [], e]), new Map());
+  // La comida con más calorías representa al día.
+  const main = entries => MEALS.map(meal => [meal, entries.filter(e => e.meal === meal)]).filter(([, l]) => l.length)
+    .sort((a, b) => totals(b[1]).kcal - totals(a[1]).kcal)[0];
+  const long = (d, options) => new Intl.DateTimeFormat('es', options).format(new Date(`${d}T12:00`));
+  const head = h('div', { class: 'ph' }), cal = h('div', { class: 'cal' });
+
+  const drawHead = () => {
+    const date = progDay ?? today, entries = byDay.get(date) ?? [];
+    const best = main(entries);
+    const pic = h('div', { class: 'pic' });
+    const left = Math.round(goal().kcal - totals(entries).kcal);
+    const foot = h('div', { class: 'cap' }, h('small', {}, long(date, { weekday: 'long', day: 'numeric', month: 'long' })),
+      h('b', {}, best ? mealTitle(best[1]) : 'Sin comidas registradas'),
+      best && h('span', {}, `${fmt(totals(entries).kcal)} kcal en el día, ${fmt(Math.abs(left))} por ${left < 0 ? 'encima' : 'debajo'}`));
+    head.replaceChildren(pic, foot);
+    if (best) cover(pic, date, best[0], best[1], { foot });
+    else pic.classList.add('plain');
+    foot.append(button('Ver este día', () => {
+      selectedDay = date >= today ? null : date;
+      memo = {};
+      show('hoy');
+    }, { class: 'primary' }));
+  };
+
+  const drawCal = () => {
+    const month = progMonth ?? today.slice(0, 7);
+    const { offset, days } = monthDays(`${month}-01`);
+    const go = date => { progMonth = date.slice(0, 7); drawCal(); };
+    const cells = days.map(date => {
+      const entries = byDay.get(date) ?? [], best = main(entries);
+      const pic = h('span', { class: 'thumb' });
+      const b = button([pic, h('b', {}, String(Number(date.slice(8))))], () => {
+        progDay = date;
+        cells.forEach(c => c.setAttribute('aria-pressed', String(c === b)));
+        drawHead();
+      }, { disabled: date > today, 'aria-pressed': String(date === (progDay ?? today)),
+        'aria-label': `${long(date, { day: 'numeric', month: 'long' })}, ${entries.length ? `${fmt(totals(entries).kcal)} kcal` : 'sin registros'}` });
+      if (best) cover(pic, date, best[0], best[1], { mini: true });
+      return b;
+    });
+    cal.replaceChildren(
+      h('div', { class: 'month' },
+        button('‹', () => go(addDays(days[0], -1)), { 'aria-label': 'Mes anterior' }),
+        h('h2', {}, long(days[0], { month: 'long', year: 'numeric' })),
+        button('›', () => go(addDays(days.at(-1), 1)), { 'aria-label': 'Mes siguiente', disabled: month >= today.slice(0, 7) })),
+      ...[...'LMXJVSD'].map(d => h('span', { class: 'wd', 'aria-hidden': 'true' }, d)),
+      ...Array.from({ length: offset }, () => h('span')), ...cells);
+  };
+
+  view.append(h('h1', { class: 'sr' }, 'Progreso'), head, cal);
+  drawHead();
+  drawCal();
 }
 
 function viewProgress() {
@@ -619,7 +980,12 @@ function viewProgress() {
   const weights = sortedWeights();
   const recent = weights.filter(w => w.date >= addDays(today, -29) && w.date <= today);
   const input = numberInput();
-  view.append(h('h1', {}, 'Progreso'), card(form(() => {
+  progressDays();
+
+  view.append(card(h('h2', {}, 'Peso'), h('p', { class: 'muted' }, `Último registro: ${nf1.format(weights.at(-1).kg)} kg`),
+    recent.length ? weightChart(recent, today) : h('p', {}, 'Sin registros en los últimos 30 días.')));
+
+  view.append(card(form(() => {
     const kg = parseNum(input.value);
     if (kg === null || kg < 30 || kg > 300) return toast('Escribe un peso entre 30 y 300 kg.');
     const date = localDate();
@@ -628,9 +994,6 @@ function viewProgress() {
       toast('Peso guardado.');
     }
   }, field('Peso de hoy (kg)', input), h('button', { type: 'submit', class: 'primary' }, 'Registrar peso'))));
-
-  view.append(card(h('h2', {}, 'Peso'), h('p', { class: 'muted' }, `Último registro: ${nf1.format(weights.at(-1).kg)} kg`),
-    recent.length ? weightChart(recent, today) : h('p', {}, 'Sin registros en los últimos 30 días.')));
 
   const week = state.entries.filter(e => e.date >= addDays(today, -6) && e.date <= today);
   const days = new Set(week.map(e => e.date)).size;
@@ -829,6 +1192,7 @@ function importControl() {
 function backupCard() {
   return card(h('h2', {}, 'Copia de seguridad'),
     h('p', { class: 'muted' }, 'Tus datos solo están en este teléfono. Guarda una copia de vez en cuando.'),
+    h('p', { class: 'muted' }, 'Las fotos de tus comidas se quedan solo en este teléfono y no entran en la copia.'),
     state.profile ? button('Exportar copia', async () => {
       if (await download(JSON.stringify(state), `calorias-${localDate()}.json`)) {
         try { localStorage.setItem(EXPORT_KEY, localDate()); } catch { /* solo afecta al recordatorio */ }
@@ -840,6 +1204,7 @@ function backupCard() {
 /* ---------- arranque ---------- */
 
 function damaged() {
+  detail?.close();
   view.replaceChildren(h('h1', {}, 'No puedo leer tus datos'),
     card(h('p', {}, 'Los datos guardados parecen dañados. No los he modificado.'),
       button('Descargar el contenido', async () => {
@@ -853,12 +1218,22 @@ function damaged() {
 }
 
 nav.addEventListener('click', e => {
-  const name = e.target.dataset.view;
+  const name = e.target.closest('[data-view]')?.dataset.view;
   if (!name) return;
-  if (name === 'hoy') selectedDay = null;
+  if (name === 'hoy') { selectedDay = null; memo = {}; }
+  if (name === 'anadir') addMode = 'foto';
+  if (name === 'progreso') progDay = progMonth = null;
+  addMeal = null;
   ideaMeal = null;
   show(name);
 });
+document.addEventListener('keydown', e => {
+  const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!n || current !== 'hoy' || detail || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
+  e.preventDefault();
+  goPage(memo.i + n);
+});
+addEventListener('resize', () => { if (current === 'hoy') goPage(memo.i, 'instant'); });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state && localDate() !== shownDate) show(current);
 });

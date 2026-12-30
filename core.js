@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 12;
+export const VERSION = 13;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -355,4 +355,31 @@ export function geminiError(status, body = '') {
   if (status === 429) return 'Has llegado al límite de uso de Gemini. Espera un poco o usa «Copiar y pegar».';
   if (status >= 500) return 'Gemini está saturado ahora mismo. Inténtalo de nuevo en un momento.';
   return `Gemini rechazó la petición (error ${status}).`;
+}
+
+const COVERS = [
+  ['huevo', /\bhuevos?\b/], ['pasta', /\b(?:pasta(?! de\b)|espaguetis?|spaghetti|fusilli|macarrones)\b/], ['salmon', /\bsalmon\b/],
+  ['ensalada', /\bensaladas?\b/], ['papas-fritas', /\b(?:papas?|patatas?) fritas?\b/],
+];
+
+// Imagen de ejemplo según el alimento que más pesa en las calorías; uno menor no define la comida.
+export function coverFor(items) {
+  const kcal = i => i.grams * i.kcal100;
+  const min = 0.3 * items.reduce((s, i) => s + kcal(i), 0);
+  for (const item of [...items].sort((a, b) => kcal(b) - kcal(a))) {
+    if (!(min > 0) || kcal(item) < min) break;
+    const found = COVERS.find(([, re]) => re.test(plain(item.name)));
+    if (found) return found[0];
+  }
+  return null;
+}
+
+// Mes de una fecha: huecos antes del día 1 (semana desde el lunes) y todas sus fechas.
+export function monthDays(date) {
+  const [y, m] = date.split('-').map(Number);
+  const first = localDate(new Date(y, m - 1, 1));
+  return {
+    offset: (new Date(y, m - 1, 1).getDay() + 6) % 7,
+    days: Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => addDays(first, i)),
+  };
 }

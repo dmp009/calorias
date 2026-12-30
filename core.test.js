@@ -323,3 +323,31 @@ test('orden de las ideas', () => {
 test('la app sin conexión incluye las ideas', () => {
   assert.match(readFileSync(new URL('./sw.js', import.meta.url), 'utf8'), /'\.\/ideas\.js'/);
 });
+
+import { coverFor, monthDays } from './core.js';
+
+test('portada según el alimento dominante', () => {
+  const item = (name, grams, kcal100 = 100) => ({ name, grams, kcal100 });
+  assert.equal(coverFor([item('Huevo frito', 200), item('Pan', 100)]), 'huevo');
+  assert.equal(coverFor([item('Espaguetis cocidos', 200)]), 'pasta');
+  assert.equal(coverFor([item('Salmón a la plancha', 100)]), 'salmon');
+  assert.equal(coverFor([item('Papas fritas', 100)]), 'papas-fritas');
+  assert.equal(coverFor([item('Pasta de tomate', 200)]), null);
+  assert.equal(coverFor([item('Arroz', 900), item('Huevo', 100)]), null);
+  assert.equal(coverFor([]), null);
+  assert.equal(coverFor([item('Huevo', 100, 0)]), null);
+});
+
+test('días del mes', () => {
+  const dic = monthDays('2026-12-30');
+  assert.equal(dic.offset, 1); assert.equal(dic.days.length, 31); assert.equal(dic.days[0], '2026-12-01'); assert.equal(dic.days.at(-1), '2026-12-31');
+  assert.equal(monthDays('2028-02-10').days.length, 29);
+});
+
+test('la app sin conexión incluye las fotos', () => {
+  const sw = readFileSync(new URL('./sw.js', import.meta.url), 'utf8');
+  assert.ok(sw.includes("'./photos.js'"));
+  for (const name of ['huevo', 'pasta', 'salmon', 'ensalada', 'papas-fritas']) {
+    for (const file of [`./img/${name}.webp`, `./img/${name}-mini.webp`]) assert.ok(sw.includes(`'${file}'`), file);
+  }
+});

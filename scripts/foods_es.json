@@ -221,6 +221,7 @@
 {"fdcId": 174990, "usda": "Doughnuts, cake-type, plain (includes unsugared, old-fashioned)", "name": "Dona sin cobertura", "aliases": ["donut", "rosquilla"], "portions": [["unidad", "donut"]]},
 {"fdcId": 172706, "usda": "Cake, sponge, commercially prepared", "name": "Bizcocho (torta esponjosa)", "aliases": ["ponqué", "pastel", "queque"], "portions": [["porción", "piece (1/12 of 16 oz cake)"]]},
 {"fdcId": 169677, "usda": "Snacks, potato chips, plain, salted", "name": "Papas fritas de paquete", "aliases": ["chips", "patatas"], "portions": [["bolsa grande", "bag (8 oz)"], ["unidad", "chips"]]},
+{"name": "Papas de tubo crema y cebolla (U)", "aliases": ["tuiles crème oignon", "pringles", "chips", "patatas"], "label": {"kcal": 501, "protein": 4.4, "carbs": 63, "fat": 25}, "portions": [["papa (aprox.)", 2], ["porción", 30], ["tubo", 170]]},
 {"fdcId": 170698, "usda": "Fast foods, potato, french fried in vegetable oil", "name": "Papas fritas", "aliases": ["patatas fritas", "papas a la francesa"], "portions": [["porción pequeña", "serving small"], ["porción mediana", "serving medium"], ["porción grande", "serving large"]]},
 {"fdcId": 172040, "usda": "PIZZA HUT 12\" Cheese Pizza, Hand-Tossed Crust", "name": "Pizza de queso", "aliases": [], "portions": [["porción", "slice"]]},
 {"fdcId": 172053, "usda": "PIZZA HUT 14\" Pepperoni Pizza, Pan Crust", "name": "Pizza de pepperoni, masa gruesa", "aliases": [], "portions": [["porción", "slice"]]},
