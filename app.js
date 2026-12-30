@@ -332,7 +332,7 @@ function addSearch(body, meal) {
   };
 
   body.append(form(searchPacked, field('Alimento', q), h('button', { type: 'submit' }, 'Buscar envasados')),
-    panel, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL) y USDA FoodData Central.'));
+    panel, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL), USDA FoodData Central y etiquetas de productos.'));
 }
 
 function addManual(body, meal) {
@@ -542,7 +542,7 @@ function mealIdeas(body) {
       title.scrollIntoView({ block: 'start' });
       title.focus({ preventScroll: true });
     }, { class: 'grow' })),
-    h('p', { class: 'muted' }, 'Porciones aproximadas, con el peso ya cocinado salvo que el nombre diga lo contrario. Datos de USDA FoodData Central.'),
+    h('p', { class: 'muted' }, 'Porciones aproximadas, con el peso ya cocinado salvo que el nombre diga lo contrario. Datos de USDA FoodData Central y etiquetas de productos.'),
   ].filter(Boolean));
 }
 

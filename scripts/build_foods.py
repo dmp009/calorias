@@ -1,4 +1,4 @@
-"""Genera foods.js desde USDA SR Legacy. Uso: python3 -I scripts/build_foods.py ZIP"""
+"""Genera foods.js desde USDA SR Legacy y las etiquetas de foods_es.json (por 100 g; en líquidos, 1 ml = 1 g). Uso: python3 -I scripts/build_foods.py ZIP"""
 import json
 import sys
 import zipfile
@@ -13,10 +13,16 @@ def main(zip_path):
     usda = {f['fdcId']: f for f in data['SRLegacyFoods']}
     foods, names, errors = [], set(), []
     for item in json.loads((ROOT / 'scripts/foods_es.json').read_text(encoding='utf-8')):
-        name, src = item['name'], usda.get(item['fdcId'])
+        name, src = item['name'], usda.get(item.get('fdcId'))
         if name in names:
             errors.append(f'nombre repetido: {name}')
         names.add(name)
+        if 'label' in item:
+            v = item['label']
+            foods.append({'name': name, 'aliases': item['aliases'], 'kcal100': v['kcal'], 'protein100': v['protein'],
+                          'carbs100': v['carbs'], 'fat100': v['fat'],
+                          'portions': [{'label': label, 'grams': grams} for label, grams in item['portions']]})
+            continue
         if src is None:
             errors.append(f'{name}: no existe el fdcId {item["fdcId"]}')
             continue
@@ -41,7 +47,7 @@ def main(zip_path):
         sys.exit('\n'.join(errors))
     lines = ',\n'.join(json.dumps(f, ensure_ascii=False, separators=(',', ':')) for f in foods)
     (ROOT / 'foods.js').write_text(
-        '// Generado por scripts/build_foods.py desde USDA FoodData Central, SR Legacy (dominio público). No editar.\n'
+        '// Generado por scripts/build_foods.py desde USDA FoodData Central, SR Legacy (dominio público), y etiquetas de productos. No editar.\n'
         f'export const FOODS = [\n{lines}\n];\n', encoding='utf-8')
     print(f'{len(foods)} alimentos')
 

@@ -99,6 +99,17 @@ test('alimentos', () => {
   assert.match(searchFoods(FOODS, 'pan')[0].name, /^Pan/);
 });
 
+test('las calorías de las etiquetas cuadran con sus macros', () => {
+  const labels = JSON.parse(readFileSync(new URL('./scripts/foods_es.json', import.meta.url), 'utf8')).filter(f => f.label);
+  assert.ok(labels.length);
+  for (const { name, label: { kcal, protein, carbs, fat } } of labels) {
+    const sum = 4 * protein + 4 * carbs + 9 * fat;
+    // La fibra también suma, por eso hay margen.
+    assert.ok(Math.abs(sum - kcal) <= Math.max(8, 0.08 * kcal), `${name}: ${sum} de ${kcal}`);
+    assert.equal(FOODS.find(f => f.name === name)?.kcal100, kcal, name);
+  }
+});
+
 test('envasados', () => {
   assert.equal(fromOFF({ product_name: 'X', nutriments: { proteins_100g: 5 } }), null);
   assert.equal(fromOFF({ product_name: 'X', nutriments: { 'energy-kcal_100g': 950 } }), null);
