@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 15;
+export const VERSION = 16;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -206,6 +206,7 @@ const isStr = x => typeof x === 'string';
 const isNum = x => Number.isFinite(x) && x >= 0;
 const isDate = x => isStr(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && addDays(x, 0) === x;
 const list = (x, ok) => Array.isArray(x) && x.every(i => isObj(i) && ok(i));
+const isTimes = x => isObj(x) && Object.entries(x).every(([meal, t]) => MEALS.includes(meal) && isStr(t) && /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
 const isOpt = x => x === undefined || isNum(x);
 const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum(i.protein100) && isOpt(i.carbs100) && isOpt(i.fat100);
 
@@ -223,7 +224,17 @@ export function validState(x) {
     list(x.entries, e => isStr(e.id) && isDate(e.date) && MEALS.includes(e.meal) && isItem(e)) &&
     list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
     list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0) &&
+    (x.reminders === undefined || isTimes(x.reminders)) &&
     (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m]))) && x.plan.length === 7));
+}
+
+// Comidas de hoy cuya hora de aviso ya pasó y siguen sin registrar, por orden de hora.
+export function pendingMeals(times, entries, skipped, now) {
+  const today = localDate(now);
+  const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return Object.keys(times ?? {})
+    .filter(m => times[m] <= clock && !skipped.includes(m) && !entries.some(e => e.date === today && e.meal === m))
+    .sort((a, b) => times[a].localeCompare(times[b]));
 }
 
 export const emptyState = () => ({ version: 1, profile: null, entries: [], meals: [], weights: [] });
