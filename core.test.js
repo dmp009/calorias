@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
-  mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList } from './core.js';
+  mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList, pendingMeals } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
 
@@ -473,4 +473,24 @@ test('lista de compra', () => {
     .filter(i => /^Huevo/.test(i.name)).reduce((s, i) => s + i.grams / (i.name === 'Huevo frito' ? 46 : 50), 0);
   assert.deepEqual(items.find(i => i.label === 'Huevos'), { label: 'Huevos', amount: Math.round(eggs * 7), unit: 'u' });
   assert.ok(items.every(i => i.unit === 'u' ? Number.isInteger(i.amount) : i.amount % 10 === 0 && i.amount > 0));
+});
+
+test('recordatorios de comidas', () => {
+  const at = (h, m) => new Date(2026, 11, 30, h, m);
+  const times = { cena: '20:30', desayuno: '09:00', almuerzo: '14:00' };
+  const eaten = [{ date: '2026-12-30', meal: 'desayuno' }, { date: '2026-12-29', meal: 'almuerzo' }];
+  assert.deepEqual(pendingMeals(undefined, [], [], at(23, 0)), []);
+  assert.deepEqual(pendingMeals(times, [], [], at(8, 59)), []);
+  assert.deepEqual(pendingMeals(times, [], [], at(9, 0)), ['desayuno']);
+  assert.deepEqual(pendingMeals(times, eaten, [], at(14, 5)), ['almuerzo']);   // lo de ayer no cuenta
+  assert.deepEqual(pendingMeals(times, [], ['almuerzo'], at(21, 0)), ['desayuno', 'cena']);
+  assert.deepEqual(pendingMeals({ cena: '13:00', almuerzo: '14:00' }, [], [], at(21, 0)), ['cena', 'almuerzo']);   // por hora
+
+  const s = { version: 1, profile: null, entries: [], meals: [], weights: [] };
+  assert.ok(validState(s));   // datos de la versión 15
+  assert.ok(validState({ ...s, reminders: {} }));
+  assert.ok(validState({ ...s, reminders: times }));
+  for (const bad of [null, [], 'x', { cena: '24:00' }, { cena: '9:00' }, { cena: '12:60' }, { cena: 9 }, { merienda: '17:00' }]) {
+    assert.ok(!validState({ ...s, reminders: bad }), JSON.stringify(bad));
+  }
 });
