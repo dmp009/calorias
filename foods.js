@@ -116,7 +116,7 @@ export const FOODS = [
 {"name":"Queso cheddar","aliases":[],"kcal100":403,"protein100":22.9,"carbs100":3.37,"fat100":33.3,"portions":[{"label":"loncha","grams":28.0},{"label":"taza rallado","grams":113.0}]},
 {"name":"Queso parmesano rallado","aliases":[],"kcal100":420,"protein100":28.4,"carbs100":13.9,"fat100":27.8,"portions":[{"label":"cucharada","grams":5.0},{"label":"taza","grams":100.0}]},
 {"name":"Queso cottage 2%","aliases":["requesón"],"kcal100":81.0,"protein100":10.4,"carbs100":4.76,"fat100":2.27,"portions":[{"label":"taza","grams":226.0}]},
-{"name":"Queso crema","aliases":[],"kcal100":350,"protein100":6.15,"carbs100":5.52,"fat100":34.4,"portions":[{"label":"cucharada","grams":14.5}]},
+{"name":"Queso crema","aliases":["philadelphia"],"kcal100":350,"protein100":6.15,"carbs100":5.52,"fat100":34.4,"portions":[{"label":"cucharada","grams":14.5}]},
 {"name":"Crema agria","aliases":["nata agria"],"kcal100":198,"protein100":2.44,"carbs100":4.63,"fat100":19.4,"portions":[{"label":"cucharada","grams":12.0}]},
 {"name":"Crema de leche espesa","aliases":["nata para montar"],"kcal100":340,"protein100":2.84,"carbs100":2.84,"fat100":36.1,"portions":[{"label":"cucharada","grams":15.0}]},
 {"name":"Helado de vainilla","aliases":["nieve"],"kcal100":207,"protein100":3.5,"carbs100":23.6,"fat100":11.0,"portions":[{"label":"media taza","grams":66.0}]},
@@ -148,7 +148,7 @@ export const FOODS = [
 {"name":"Dátiles","aliases":[],"kcal100":282,"protein100":2.45,"carbs100":75.0,"fat100":0.39,"portions":[{"label":"unidad","grams":7.1}]},
 {"name":"Higos frescos","aliases":["brevas"],"kcal100":74.0,"protein100":0.75,"carbs100":19.2,"fat100":0.3,"portions":[{"label":"unidad mediana","grams":50.0}]},
 {"name":"Coco fresco (pulpa)","aliases":[],"kcal100":354,"protein100":3.33,"carbs100":15.2,"fat100":33.5,"portions":[{"label":"trozo","grams":45.0},{"label":"taza rallado","grams":80.0}]},
-{"name":"Tomate crudo","aliases":["jitomate"],"kcal100":18.0,"protein100":0.88,"carbs100":3.89,"fat100":0.2,"portions":[{"label":"unidad mediana","grams":123.0},{"label":"rodaja","grams":20.0},{"label":"taza picado","grams":180.0}]},
+{"name":"Tomate crudo","aliases":["jitomate","tomate cherry"],"kcal100":18.0,"protein100":0.88,"carbs100":3.89,"fat100":0.2,"portions":[{"label":"unidad mediana","grams":123.0},{"label":"rodaja","grams":20.0},{"label":"taza picado","grams":180.0}]},
 {"name":"Lechuga iceberg","aliases":[],"kcal100":14.0,"protein100":0.9,"carbs100":2.97,"fat100":0.14,"portions":[{"label":"taza picada","grams":72.0},{"label":"hoja mediana","grams":8.0}]},
 {"name":"Lechuga romana","aliases":[],"kcal100":17.0,"protein100":1.23,"carbs100":3.29,"fat100":0.3,"portions":[{"label":"taza picada","grams":47.0},{"label":"hoja","grams":6.0}]},
 {"name":"Cebolla cruda","aliases":[],"kcal100":40.0,"protein100":1.1,"carbs100":9.34,"fat100":0.1,"portions":[{"label":"unidad mediana","grams":110.0},{"label":"taza picada","grams":160.0}]},
@@ -221,5 +221,12 @@ export const FOODS = [
 {"name":"Tiras de pollo apanadas","aliases":["chicken tenders"],"kcal100":271,"protein100":19.2,"carbs100":17.2,"fat100":14.0,"portions":[{"label":"tira","grams":30.0}]},
 {"name":"Panqueques caseros","aliases":["hot cakes","tortitas"],"kcal100":227,"protein100":6.4,"carbs100":28.3,"fat100":9.7,"portions":[{"label":"panqueque","grams":77.0}]},
 {"name":"Nachos con queso","aliases":[],"kcal100":343,"protein100":4.32,"carbs100":34.9,"fat100":21.5,"portions":[{"label":"porción","grams":80.0}]},
-{"name":"Totopos de maíz salados","aliases":["nachos","chips de tortilla"],"kcal100":472,"protein100":7.1,"carbs100":67.8,"fat100":20.7,"portions":[{"label":"bolsa","grams":213.0}]}
+{"name":"Totopos de maíz salados","aliases":["nachos","chips de tortilla"],"kcal100":472,"protein100":7.1,"carbs100":67.8,"fat100":20.7,"portions":[{"label":"bolsa","grams":213.0}]},
+{"name":"Galleta de maíz soplado","aliases":["tortita de maíz","galletas de arroz","galette de maïs"],"kcal100":387,"protein100":8.1,"carbs100":83.4,"fat100":2.4,"portions":[{"label":"unidad","grams":9.0}]},
+{"name":"Queso emmental","aliases":["emmenthal","queso suizo"],"kcal100":393,"protein100":27.0,"carbs100":1.44,"fat100":31.0,"portions":[{"label":"loncha","grams":28.0},{"label":"taza rallado","grams":108.0}]},
+{"name":"Pesto","aliases":["salsa pesto"],"kcal100":418,"protein100":9.83,"carbs100":10.1,"fat100":37.6,"portions":[{"label":"taza","grams":252.0}]},
+{"name":"Salsa César","aliases":["aderezo césar","caesar"],"kcal100":542,"protein100":2.17,"carbs100":3.3,"fat100":57.8,"portions":[{"label":"cucharada","grams":14.7}]},
+{"name":"Pasta de tomate (concentrado)","aliases":["extracto de tomate"],"kcal100":82.0,"protein100":4.32,"carbs100":18.9,"fat100":0.47,"portions":[{"label":"cucharada","grams":16.0}]},
+{"name":"Chipolata cocida","aliases":["chipolatas","salchicha de cerdo fina"],"kcal100":325,"protein100":18.5,"carbs100":1.42,"fat100":27.2,"portions":[]},
+{"name":"Galletas de mantequilla","aliases":["galletas danesas","noel"],"kcal100":467,"protein100":6.1,"carbs100":68.9,"fat100":18.8,"portions":[{"label":"galleta","grams":5.0}]}
 ];

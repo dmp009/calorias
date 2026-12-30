@@ -115,7 +115,7 @@
 {"fdcId": 173414, "usda": "Cheese, cheddar (Includes foods for USDA's Food Distribution Program)", "name": "Queso cheddar", "aliases": [], "portions": [["loncha", "slice (1 oz)"], ["taza rallado", "cup, shredded"]]},
 {"fdcId": 171247, "usda": "Cheese, parmesan, grated", "name": "Queso parmesano rallado", "aliases": [], "portions": [["cucharada", "tbsp"], ["taza", "cup"]]},
 {"fdcId": 172182, "usda": "Cheese, cottage, lowfat, 2% milkfat", "name": "Queso cottage 2%", "aliases": ["requesón"], "portions": [["taza", "cup (not packed)"]]},
-{"fdcId": 173418, "usda": "Cheese, cream", "name": "Queso crema", "aliases": [], "portions": [["cucharada", "tbsp"]]},
+{"fdcId": 173418, "usda": "Cheese, cream", "name": "Queso crema", "aliases": ["philadelphia"], "portions": [["cucharada", "tbsp"]]},
 {"fdcId": 171257, "usda": "Cream, sour, cultured", "name": "Crema agria", "aliases": ["nata agria"], "portions": [["cucharada", "tbsp"]]},
 {"fdcId": 170859, "usda": "Cream, fluid, heavy whipping", "name": "Crema de leche espesa", "aliases": ["nata para montar"], "portions": [["cucharada", "tbsp"]]},
 {"fdcId": 167575, "usda": "Ice creams, vanilla", "name": "Helado de vainilla", "aliases": ["nieve"], "portions": [["media taza", "serving 1/2 cup"]]},
@@ -147,7 +147,7 @@
 {"fdcId": 171726, "usda": "Dates, deglet noor", "name": "Dátiles", "aliases": [], "portions": [["unidad", "date, pitted"]]},
 {"fdcId": 173021, "usda": "Figs, raw", "name": "Higos frescos", "aliases": ["brevas"], "portions": [["unidad mediana", "medium (2-1/4\" dia)"]]},
 {"fdcId": 170169, "usda": "Nuts, coconut meat, raw", "name": "Coco fresco (pulpa)", "aliases": [], "portions": [["trozo", "piece (2\" x 2\" x 1/2\")"], ["taza rallado", "cup, shredded"]]},
-{"fdcId": 170457, "usda": "Tomatoes, red, ripe, raw, year round average", "name": "Tomate crudo", "aliases": ["jitomate"], "portions": [["unidad mediana", "medium whole (2-3/5\" dia)"], ["rodaja", "slice, medium (1/4\" thick)"], ["taza picado", "cup, chopped or sliced"]]},
+{"fdcId": 170457, "usda": "Tomatoes, red, ripe, raw, year round average", "name": "Tomate crudo", "aliases": ["jitomate", "tomate cherry"], "portions": [["unidad mediana", "medium whole (2-3/5\" dia)"], ["rodaja", "slice, medium (1/4\" thick)"], ["taza picado", "cup, chopped or sliced"]]},
 {"fdcId": 169248, "usda": "Lettuce, iceberg (includes crisphead types), raw", "name": "Lechuga iceberg", "aliases": [], "portions": [["taza picada", "cup shredded"], ["hoja mediana", "leaf, medium"]]},
 {"fdcId": 169247, "usda": "Lettuce, cos or romaine, raw", "name": "Lechuga romana", "aliases": [], "portions": [["taza picada", "cup shredded"], ["hoja", "leaf inner"]]},
 {"fdcId": 170000, "usda": "Onions, raw", "name": "Cebolla cruda", "aliases": [], "portions": [["unidad mediana", "medium (2-1/2\" dia)"], ["taza picada", "cup, chopped"]]},
@@ -220,5 +220,12 @@
 {"fdcId": 173321, "usda": "Fast foods, chicken tenders", "name": "Tiras de pollo apanadas", "aliases": ["chicken tenders"], "portions": [["tira", "strip"]]},
 {"fdcId": 175009, "usda": "Pancakes, plain, prepared from recipe", "name": "Panqueques caseros", "aliases": ["hot cakes", "tortitas"], "portions": [["panqueque", "pancake (6\" dia)"]]},
 {"fdcId": 170291, "usda": "Fast foods, nachos, with cheese", "name": "Nachos con queso", "aliases": [], "portions": [["porción", "serving"]]},
-{"fdcId": 167558, "usda": "Snacks, tortilla chips, plain, white corn, salted", "name": "Totopos de maíz salados", "aliases": ["nachos", "chips de tortilla"], "portions": [["bolsa", "bag"]]}
+{"fdcId": 167558, "usda": "Snacks, tortilla chips, plain, white corn, salted", "name": "Totopos de maíz salados", "aliases": ["nachos", "chips de tortilla"], "portions": [["bolsa", "bag"]]},
+{"fdcId": 168857, "usda": "Snacks, corn cakes", "name": "Galleta de maíz soplado", "aliases": ["tortita de maíz", "galletas de arroz", "galette de maïs"], "portions": [["unidad", "cake"]]},
+{"fdcId": 171251, "usda": "Cheese, swiss", "name": "Queso emmental", "aliases": ["emmenthal", "queso suizo"], "portions": [["loncha", "slice (1 oz)"], ["taza rallado", "cup, shredded"]]},
+{"fdcId": 171579, "usda": "Sauce, pesto, ready-to-serve, refrigerated", "name": "Pesto", "aliases": ["salsa pesto"], "portions": [["taza", "cup"]]},
+{"fdcId": 169055, "usda": "Salad dressing, caesar dressing, regular", "name": "Salsa César", "aliases": ["aderezo césar", "caesar"], "portions": [["cucharada", "tbsp"]]},
+{"fdcId": 170459, "usda": "Tomato products, canned, paste, without salt added (Includes foods for USDA's Food Distribution Program)", "name": "Pasta de tomate (concentrado)", "aliases": ["extracto de tomate"], "portions": [["cucharada", "tbsp"]]},
+{"fdcId": 174578, "usda": "Pork sausage, link/patty, cooked, pan-fried", "name": "Chipolata cocida", "aliases": ["chipolatas", "salchicha de cerdo fina"], "portions": []},
+{"fdcId": 174950, "usda": "Cookies, butter, commercially prepared, enriched", "name": "Galletas de mantequilla", "aliases": ["galletas danesas", "noel"], "portions": [["galleta", "cookie"]]}
 ]
