@@ -78,11 +78,12 @@ export function mealBudget(goal, entries, meal, now) {
 // Ajusta las porciones de una idea a `kcal`; lo que va por unidades se queda entero.
 export function scaleIdea(idea, kcal, foods) {
   const base = idea.items.map(([name, grams, unit]) => ({ ...foods.find(f => f.name === name), grams, unit }));
-  const factor = (want, list) => clamp(want / totals(list).kcal, 0.4, 1.6);
-  const k = factor(kcal, base);
+  const factor = (want, list, max) => clamp(want / totals(list).kcal, 0.4, max);
+  const k = factor(kcal, base, 2.5);   // 2,5 alcanza para metas de unas 4.400 kcal
   const fit = round => {
     const whole = base.map(i => i.unit ? { ...i, grams: Math.round(10 * i.unit * Math.max(1, round(i.grams * k / i.unit))) / 10 } : i);
-    const k2 = factor(kcal - totals(whole.filter(i => i.unit)).kcal, base.filter(i => !i.unit));
+    // Lo que va por gramos compensa el redondeo, pero sin crecer mucho más que el resto del plato.
+    const k2 = factor(kcal - totals(whole.filter(i => i.unit)).kcal, base.filter(i => !i.unit), Math.max(1.6, k));
     return whole.map(i => {
       const step = i.grams <= 20 ? 1 : 5;
       return i.unit ? i : { ...i, grams: step * Math.max(1, Math.round(i.grams * k2 / step)) };

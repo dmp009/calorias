@@ -280,7 +280,7 @@ test('datos de las ideas', () => {
 
 test('ideas escaladas al objetivo', () => {
   const bad = [];
-  for (let kcal = 1200; kcal <= 3000; kcal += 100) {
+  for (let kcal = 1200; kcal <= 4400; kcal += 100) {
     for (const idea of IDEAS) {
       const want = mealBudget({ kcal, protein: 120 }, [], idea.meal, 'desayuno').kcal;
       const { name, items } = scaleIdea(idea, want, FOODS);
@@ -295,6 +295,18 @@ test('ideas escaladas al objetivo', () => {
     }
   }
   assert.deepEqual(bad, []);
+});
+
+test('lo que va por gramos no se dispara para compensar las unidades', () => {
+  for (const kcal of [1500, 2000, 2700, 3300, 4000]) for (const m of PLAN_MEALS) for (const idea of IDEAS.filter(i => i.meal === m)) {
+    const base = totals(idea.items.map(([name, grams]) => ({ ...FOODS.find(f => f.name === name), grams }))).kcal;
+    const { items } = planIdea(IDEAS, { kcal }, FOODS, m, idea.name);
+    const want = kcal * { desayuno: 0.25, almuerzo: 0.35, snack: 0.1, cena: 0.3 }[m];
+    items.forEach((item, n) => {
+      const [name, grams, unit] = idea.items[n];
+      if (!unit) assert.ok(item.grams <= grams * Math.max(1.6, want / base) + 5, `${kcal} ${idea.name}: ${item.grams} g de ${name}`);
+    });
+  }
 });
 
 test('con el día pasado las ideas son ligeras de verdad', () => {
@@ -412,7 +424,7 @@ test('validState con meta y plan', () => {
 const PLAN_MEALS = ['desayuno', 'almuerzo', 'snack', 'cena'];
 
 test('menú semanal', () => {
-  for (const [kcal, protein] of [[1500, 99], [1946, 131], [2246, 164], [2696, 148]]) {
+  for (const [kcal, protein] of [[1500, 99], [1946, 131], [2246, 164], [2696, 148], [3215, 160], [3581, 190], [4000, 210], [4400, 200]]) {
     const want = { kcal, protein };
     for (const seed of [1, 2, 3]) {
       const plan = planWeek(IDEAS, want, FOODS, seed);
