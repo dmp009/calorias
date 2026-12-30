@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
   mealBudget, scaleIdea, pickIdeas } from './core.js';
@@ -333,7 +333,12 @@ test('portada según el alimento dominante', () => {
   assert.equal(coverFor([item('Salmón a la plancha', 100)]), 'salmon');
   assert.equal(coverFor([item('Papas fritas', 100)]), 'papas-fritas');
   assert.equal(coverFor([item('Pasta de tomate', 200)]), null);
-  assert.equal(coverFor([item('Arroz', 900), item('Huevo', 100)]), null);
+  assert.equal(coverFor([item('Arroz', 900), item('Huevo', 100)]), 'arroz');
+  assert.equal(coverFor([item('Arroz blanco cocido', 300), item('Pechuga de pollo asada', 150)]), 'pollo');
+  assert.equal(coverFor([item('Tortilla de maíz', 100), item('Pollo', 200)]), 'wrap');
+  for (const name of ['Galletas de avena', 'Bebida de avena', 'Salchicha de pollo', 'Jamón de cerdo', 'Tortilla española', 'Fresas']) {
+    assert.equal(coverFor([item(name, 100)]), null, name);
+  }
   assert.equal(coverFor([]), null);
   assert.equal(coverFor([item('Huevo', 100, 0)]), null);
 });
@@ -347,7 +352,12 @@ test('días del mes', () => {
 test('la app sin conexión incluye las fotos', () => {
   const sw = readFileSync(new URL('./sw.js', import.meta.url), 'utf8');
   assert.ok(sw.includes("'./photos.js'"));
-  for (const name of ['huevo', 'pasta', 'salmon', 'ensalada', 'papas-fritas']) {
-    for (const file of [`./img/${name}.webp`, `./img/${name}-mini.webp`]) assert.ok(sw.includes(`'${file}'`), file);
+  const names = [...sw.matchAll(/'\.\/img\/([a-z-]+)\.webp'/g)].map(m => m[1]);
+  assert.equal(names.length, 34);
+  for (const name of names) assert.ok(existsSync(new URL(`./img/${name}.webp`, import.meta.url)), name);
+  // Toda imagen que se puede elegir está en la lista.
+  for (const f of FOODS) {
+    const key = coverFor([{ ...f, grams: 100 }]);
+    if (key) assert.ok(names.includes(key) && names.includes(`${key}-mini`), key);
   }
 });

@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 13;
+export const VERSION = 14;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -357,21 +357,35 @@ export function geminiError(status, body = '') {
   return `Gemini rechazó la petición (error ${status}).`;
 }
 
+// En orden de prioridad: lo que da nombre al plato va antes que la guarnición.
+const PROCESSED = 'hamburguesa|salchichas?|mortadela|jamon|chorizo|nuggets?|empanadas?|caldo|higado';
 const COVERS = [
-  ['huevo', /\bhuevos?\b/], ['pasta', /\b(?:pasta(?! de\b)|espaguetis?|spaghetti|fusilli|macarrones)\b/], ['salmon', /\bsalmon\b/],
-  ['ensalada', /\bensaladas?\b/], ['papas-fritas', /\b(?:papas?|patatas?) fritas?\b/],
-];
+  ['wrap', /\b(wraps?|burritos?|quesadillas?|fajitas?|tacos?|tortillas? de (harina|trigo|maiz))\b/],
+  ['arepa', /\barepas?\b/],
+  ['pasta', /\b(pasta(?! de)|espaguetis?|spaghetti|fusilli|macarrones|fideos)\b/, 'salsa'],
+  ['salmon', /\bsalmon\b/],
+  ['pescado', /\b(tilapia|bacalao|merluza|pescado)\b/],
+  ['atun', /\batun\b/],
+  ['lentejas', /\blentejas?\b/],
+  ['pollo', /\b(pollo|pavo)\b/, PROCESSED],
+  ['carne', /\b(res|carne|bistec|ternera)\b/, PROCESSED],
+  ['cerdo', /\bcerdo\b/, PROCESSED],
+  ['huevo', /\bhuevos?\b/],
+  ['frijoles', /\b(frijol(es)?|alubias?)\b/],
+  ['avena', /\b(avena|porridge)\b/, 'bebida|galletas?|leche'],
+  ['yogur', /\byogur(t|es)?\b/],
+  ['ensalada', /\bensaladas?\b/, 'crutones'],
+  ['papas-fritas', /\b(papas?|patatas?) fritas?\b/],
+  ['arroz', /\barroz\b/, 'galletas?|tortitas?|leche|bebida'],
+].map(([name, re, not]) => [name, re, not && new RegExp(`\\b(${not})\\b`)]);
 
-// Imagen de ejemplo según el alimento que más pesa en las calorías; uno menor no define la comida.
+// Imagen de ejemplo de una comida; un alimento con menos del 20 % de las calorías no la define.
 export function coverFor(items) {
   const kcal = i => i.grams * i.kcal100;
-  const min = 0.3 * items.reduce((s, i) => s + kcal(i), 0);
-  for (const item of [...items].sort((a, b) => kcal(b) - kcal(a))) {
-    if (!(min > 0) || kcal(item) < min) break;
-    const found = COVERS.find(([, re]) => re.test(plain(item.name)));
-    if (found) return found[0];
-  }
-  return null;
+  const min = 0.2 * items.reduce((s, i) => s + kcal(i), 0);
+  if (!(min > 0)) return null;
+  const names = items.filter(i => kcal(i) >= min).map(i => plain(i.name));
+  return COVERS.find(([, re, not]) => names.some(n => re.test(n) && !not?.test(n)))?.[0] ?? null;
 }
 
 // Mes de una fecha: huecos antes del día 1 (semana desde el lunes) y todas sus fechas.
