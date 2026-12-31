@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 15;
+export const VERSION = 17;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -78,11 +78,12 @@ export function mealBudget(goal, entries, meal, now) {
 // Ajusta las porciones de una idea a `kcal`; lo que va por unidades se queda entero.
 export function scaleIdea(idea, kcal, foods) {
   const base = idea.items.map(([name, grams, unit]) => ({ ...foods.find(f => f.name === name), grams, unit }));
-  const factor = (want, list) => clamp(want / totals(list).kcal, 0.4, 1.6);
-  const k = factor(kcal, base);
+  const factor = (want, list, max) => clamp(want / totals(list).kcal, 0.4, max);
+  const k = factor(kcal, base, 2.5);   // 2,5 alcanza para metas de unas 4.400 kcal
   const fit = round => {
     const whole = base.map(i => i.unit ? { ...i, grams: Math.round(10 * i.unit * Math.max(1, round(i.grams * k / i.unit))) / 10 } : i);
-    const k2 = factor(kcal - totals(whole.filter(i => i.unit)).kcal, base.filter(i => !i.unit));
+    // Lo que va por gramos compensa el redondeo, pero sin crecer mucho más que el resto del plato.
+    const k2 = factor(kcal - totals(whole.filter(i => i.unit)).kcal, base.filter(i => !i.unit), Math.max(1.6, k));
     return whole.map(i => {
       const step = i.grams <= 20 ? 1 : 5;
       return i.unit ? i : { ...i, grams: step * Math.max(1, Math.round(i.grams * k2 / step)) };
@@ -206,6 +207,7 @@ const isStr = x => typeof x === 'string';
 const isNum = x => Number.isFinite(x) && x >= 0;
 const isDate = x => isStr(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && addDays(x, 0) === x;
 const list = (x, ok) => Array.isArray(x) && x.every(i => isObj(i) && ok(i));
+const isTimes = x => isObj(x) && Object.entries(x).every(([meal, t]) => MEALS.includes(meal) && isStr(t) && /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
 const isOpt = x => x === undefined || isNum(x);
 const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum(i.protein100) && isOpt(i.carbs100) && isOpt(i.fat100);
 
@@ -223,7 +225,17 @@ export function validState(x) {
     list(x.entries, e => isStr(e.id) && isDate(e.date) && MEALS.includes(e.meal) && isItem(e)) &&
     list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
     list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0) &&
+    (x.reminders === undefined || isTimes(x.reminders)) &&
     (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m]))) && x.plan.length === 7));
+}
+
+// Comidas de hoy cuya hora de aviso ya pasó y siguen sin registrar, por orden de hora.
+export function pendingMeals(times, entries, skipped, now) {
+  const today = localDate(now);
+  const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return Object.keys(times ?? {})
+    .filter(m => times[m] <= clock && !skipped.includes(m) && !entries.some(e => e.date === today && e.meal === m))
+    .sort((a, b) => times[a].localeCompare(times[b]));
 }
 
 export const emptyState = () => ({ version: 1, profile: null, entries: [], meals: [], weights: [] });

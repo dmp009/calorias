@@ -1,7 +1,7 @@
 import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
-  pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList,
+  pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
 } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
@@ -10,6 +10,7 @@ import { getPhoto, putPhoto, deletePhoto, makePhoto } from './photos.js';
 const EXPORT_KEY = 'calorias.exported';
 const GEMINI_KEY = 'calorias.gemini';   // aparte del estado: así nunca entra en las copias
 const SHOP_KEY = 'calorias.compra';   // lo marcado en la lista de compra, también aparte
+const SKIP_KEY = 'calorias.avisos';   // comidas que hoy no se van a registrar: { date, meals }
 const DAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 // `less` y `more` acompañan a la sugerencia de comer menos o más.
 const GOAL_TEXT = {
@@ -25,6 +26,7 @@ const GOAL_TEXT = {
 const MEAL_NAMES = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', cena: 'Cena', snack: 'Snack' };
 const TO_MEAL = { desayuno: 'el desayuno', almuerzo: 'el almuerzo', cena: 'la cena', snack: 'el snack' };
 const THIS_MEAL = { desayuno: 'este desayuno', almuerzo: 'este almuerzo', snack: 'este snack', cena: 'esta cena' };
+const MEAL_TIMES = { desayuno: '09:00', almuerzo: '14:00', cena: '21:00', snack: '17:30' };   // solo sugerencias
 const REASONS = {
   menor: 'Eres menor de 18: te muestro mantenimiento. Consulta con un profesional antes de hacer déficit.',
   imc: 'Tu peso ya es bajo para tu altura: no aplico déficit. Consulta con un profesional.',
@@ -212,6 +214,26 @@ function count(el, to) {
   frame(start);
 }
 
+function skippedMeals() {
+  try {
+    const x = JSON.parse(localStorage.getItem(SKIP_KEY));
+    return x?.date === localDate() && Array.isArray(x.meals) ? x.meals : [];
+  } catch { return []; }
+}
+const pendingNow = () => pendingMeals(state.reminders, state.entries, skippedMeals(), new Date());
+let shownPending = '';
+
+function pendingBand(meals) {
+  const names = meals.map(m => TO_MEAL[m]);
+  const text = names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names.at(-1)}` : names[0];
+  return h('div', { class: 'band' }, h('p', {}, `Falta registrar ${text}.`),
+    button('Hoy no', () => {
+      try { localStorage.setItem(SKIP_KEY, JSON.stringify({ date: localDate(), meals: [...skippedMeals(), ...meals] })); } catch { return toast('No se pudo guardar.'); }
+      show('hoy');
+    }),
+    button('Añadir', () => { addMeal = meals[0]; show('anadir'); }, { 'aria-label': `Añadir ${names[0]}` }));
+}
+
 let goPage = () => {};
 
 function viewToday() {
@@ -229,6 +251,8 @@ function viewToday() {
     show('hoy');
   };
   const add = meal => { addMeal = meal; show('anadir'); };
+  const pending = date === localDate() ? pendingNow() : [];
+  shownPending = pending.join();
   if (memo.date !== date) {
     const last = lists.findLastIndex(l => l.length);
     memo = { date, i: last >= 0 ? last : MEALS.indexOf(defaultMeal()) };
@@ -288,7 +312,8 @@ function viewToday() {
       h('h1', {}, dateLabel(date)),
       button('›', () => move(1), { 'aria-label': 'Día siguiente', disabled: date >= localDate() })),
     pager,
-    backupDue() && h('div', { class: 'band' },
+    // Un solo aviso a la vez: en pantallas pequeñas no caben dos.
+    pending.length ? pendingBand(pending) : backupDue() && h('div', { class: 'band' },
       h('p', {}, 'Hace más de 30 días que no guardas una copia de tus datos.'),
       button('Ir a la copia de seguridad', () => show('ajustes'))),
     h('div', { class: 'low' },
@@ -911,7 +936,7 @@ function mealPlan(body) {
   const chosen = planDay ?? (new Date(`${date}T12:00`).getDay() + 6) % 7;
   const dishes = Object.keys(THIS_MEAL).map(meal => [meal, planIdea(IDEAS, t, FOODS, meal, plan[chosen][meal])]);
   const sum = totals(dishes.flatMap(([, idea]) => idea.items));
-  // Las porciones no crecen sin límite: con metas altas, o tras cambiar de meta, el día puede no cuadrar.
+  // Las porciones no crecen sin límite: con metas muy altas, o tras cambiar de meta, el día puede no cuadrar.
   const short = [Math.abs(sum.kcal - t.kcal) > 0.06 * t.kcal && `${fmt(Math.abs(sum.kcal - t.kcal))} kcal ${sum.kcal < t.kcal ? 'menos' : 'más'}`,
     sum.protein < 0.95 * t.protein && `${fmt(t.protein - sum.protein)} g menos de proteína`].filter(Boolean).join(' y ');
 
@@ -1257,7 +1282,39 @@ function viewSettings() {
   field('Actividad', activity), field('Mi meta', aim), strength, deficitField, goalWeightField,
   h('label', { class: 'check' }, milk, h('span', {}, 'Avisar de la leche con lactosa')),
   h('button', { type: 'submit', class: 'primary' }, ready ? 'Guardar cambios' : 'Calcular mi objetivo'))),
-  ready ? geminiCard() : '', backupCard(), h('p', { class: 'muted' }, `Versión ${VERSION}`));
+  ready ? remindersCard() : '', ready ? geminiCard() : '', backupCard(), h('p', { class: 'muted' }, `Versión ${VERSION}`));
+}
+
+function remindersCard() {
+  const rows = MEALS.map(meal => {
+    const saved = state.reminders?.[meal];
+    const on = h('input', { type: 'checkbox', checked: !!saved });
+    const time = h('input', { type: 'time', value: saved ?? MEAL_TIMES[meal], 'aria-label': `Hora de ${TO_MEAL[meal]}` });
+    return { meal, on, time };
+  });
+  const siri = h('div');
+  const draw = () => {
+    const active = MEALS.filter(m => state.reminders?.[m]);
+    siri.replaceChildren(...active.length ? [
+      h('p', {}, 'Para que el iPhone te avise con la app cerrada, dile a Siri:'),
+      h('ul', {}, active.map(m => {
+        const t = state.reminders[m];
+        return h('li', { class: 'say' }, `«Recuérdame registrar ${TO_MEAL[m]} todos los días a ${t.startsWith('01') ? 'la' : 'las'} ${t}»`);
+      })),
+      h('p', { class: 'muted' }, 'Se guardan en la app Recordatorios del iPhone. Si cambias aquí una hora o la quitas, cámbiala también allí.')] : []);
+  };
+  draw();
+  return card(h('h2', {}, 'Recordatorios'),
+    h('p', { class: 'muted' }, 'Pasada la hora, Hoy te muestra qué comida falta por registrar.'),
+    form(() => {
+      const active = rows.filter(r => r.on.checked);
+      if (active.some(r => !r.time.value)) return toast('Elige una hora para cada comida marcada.');
+      const reminders = Object.fromEntries(active.map(r => [r.meal, r.time.value.slice(0, 5)]));
+      if (!commit(s => { s.reminders = reminders; })) return;
+      draw();
+      toast(active.length ? 'Recordatorios guardados.' : 'Recordatorios desactivados.');
+    }, rows.map(r => h('div', { class: 'remind' }, h('label', { class: 'check' }, r.on, h('span', {}, MEAL_NAMES[r.meal])), r.time)),
+    h('button', { type: 'submit', class: 'primary' }, 'Guardar recordatorios')), siri);
 }
 
 function geminiCard() {
@@ -1385,9 +1442,13 @@ document.addEventListener('keydown', e => {
   goPage(memo.i + n);
 });
 addEventListener('resize', () => { if (current === 'hoy') goPage(memo.i, 'instant'); });
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && state && localDate() !== shownDate) show(current);
-});
+function refreshToday() {
+  if (document.hidden || !state) return;
+  if (localDate() !== shownDate) show(current);
+  else if (current === 'hoy' && !detail && !selectedDay && pendingNow().join() !== shownPending) show('hoy');
+}
+document.addEventListener('visibilitychange', refreshToday);
+setInterval(() => { if (current === 'hoy' && !detail) refreshToday(); }, 30000);
 
 // Otra pestaña guardó: se adopta su estado para no pisarlo.
 addEventListener('storage', e => {
