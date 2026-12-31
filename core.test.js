@@ -267,7 +267,7 @@ test('presupuesto de cada comida', () => {
 });
 
 test('datos de las ideas', () => {
-  for (const [m, n] of Object.entries({ desayuno: 14, almuerzo: 13, cena: 13, snack: 12 })) assert.equal(IDEAS.filter(i => i.meal === m).length, n, m);
+  for (const [m, n] of Object.entries({ desayuno: 20, almuerzo: 19, cena: 19, snack: 17 })) assert.equal(IDEAS.filter(i => i.meal === m).length, n, m);
   assert.equal(new Set(IDEAS.map(i => i.name)).size, IDEAS.length);
   for (const idea of IDEAS) {
     assert.equal(hasMilk(idea.name), false, idea.name);
@@ -424,7 +424,7 @@ test('validState con meta y plan', () => {
 const PLAN_MEALS = ['desayuno', 'almuerzo', 'snack', 'cena'];
 
 test('menú semanal', () => {
-  for (const [kcal, protein] of [[1500, 99], [1946, 131], [2246, 164], [2696, 148], [3215, 160], [3581, 190], [4000, 210], [4400, 200]]) {
+  for (const [kcal, protein] of [[1221, 124], [1482, 139], [1632, 173], [2334, 205], [1500, 99], [1946, 131], [2246, 164], [2696, 148], [3215, 160], [3581, 190], [4000, 210], [4400, 200]]) {
     const want = { kcal, protein };
     for (const seed of [1, 2, 3]) {
       const plan = planWeek(IDEAS, want, FOODS, seed);
@@ -435,8 +435,16 @@ test('menú semanal', () => {
         const sum = totals(PLAN_MEALS.flatMap(m => planIdea(IDEAS, want, FOODS, m, d[m]).items));
         assert.ok(Math.abs(sum.kcal - kcal) <= 0.06 * kcal, `${kcal} semilla ${seed}: ${Math.round(sum.kcal)} kcal`);
         assert.ok(sum.protein >= 0.95 * protein, `${kcal} semilla ${seed}: ${Math.round(sum.protein)} de ${protein} g`);
+        assert.ok(sum.protein <= 1.65 * protein, `${kcal} semilla ${seed}: sobran ${Math.round(sum.protein - protein)} g`);
       }
     }
+  }
+});
+
+test('crear otro plan propone platos distintos', () => {
+  for (const want of [{ kcal: 1482, protein: 139 }, { kcal: 2000, protein: 130 }, { kcal: 3600, protein: 162 }]) {
+    const names = new Set([1, 2, 3, 4, 5].flatMap(seed => planWeek(IDEAS, want, FOODS, seed * 7919).flatMap(d => PLAN_MEALS.map(m => d[m]))));
+    assert.ok(names.size >= 40, `${want.kcal}: ${names.size}`);
   }
 });
 

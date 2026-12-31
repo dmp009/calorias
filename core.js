@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 17;
+export const VERSION = 18;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -115,30 +115,34 @@ export function planIdea(ideas, goal, foods, meal, name) {
   return scaleIdea(list.find(i => i.name === name) ?? list[0], goal.kcal * SHARE[meal], foods);
 }
 
-// Semana de lunes a domingo sin repetir ideas: la mejor de 1000 al azar (con 300 algunas semanas se quedaban cortas de proteína).
+// Semana de lunes a domingo sin repetir ideas: parte de una al azar y conserva los cambios que la acercan al objetivo.
 export function planWeek(ideas, goal, foods, seed) {
-  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
-  const pools = Object.keys(SHARE).map(meal => ideas.filter(i => i.meal === meal).map(({ name }) => {
-    const { items } = planIdea(ideas, goal, foods, meal, name);
-    return { meal, name, cover: coverFor(items), ...totals(items) };
-  }));
-  const draw = pool => {
-    const left = [...pool];
-    return Array.from({ length: 7 }, () => left.splice(Math.floor(random() * left.length), 1)[0]);
+  const random = n => Math.floor((seed = seed * 48271 % 2147483647) / 2147483647 * n);
+  // Barajadas: las siete primeras de cada momento son la semana y el resto queda de reserva.
+  const pools = Object.keys(SHARE).map(meal => {
+    const left = ideas.filter(i => i.meal === meal).map(({ name }) => {
+      const { items } = planIdea(ideas, goal, foods, meal, name);
+      return { meal, name, cover: coverFor(items), ...totals(items) };
+    });
+    return [...left].map(() => left.splice(random(left.length), 1)[0]);
+  });
+  // Falta de proteína, exceso de más de un 50 % (menos dejaría sin variedad los objetivos altos), calorías lejos del objetivo y almuerzo y cena parecidos.
+  const cost = d => {
+    const dishes = pools.map(p => p[d]);
+    const got = key => dishes.reduce((s, x) => s + x[key], 0);
+    const cover = meal => dishes.find(x => x.meal === meal).cover;
+    return Math.max(0, goal.protein - got('protein')) + Math.max(0, got('protein') - 1.5 * goal.protein) / 2 +
+      Math.abs(got('kcal') - goal.kcal) / 20 + (cover('almuerzo') && cover('almuerzo') === cover('cena') ? 15 : 0);
   };
-  let best, low = Infinity;
-  for (let n = 0; n < 1000; n++) {
-    const picks = pools.map(draw);
-    const days = picks[0].map((_, d) => picks.map(p => p[d]));
-    const cost = days.reduce((sum, dishes) => {
-      const cover = meal => dishes.find(x => x.meal === meal).cover;
-      const got = key => dishes.reduce((s, x) => s + x[key], 0);
-      return sum + Math.max(0, goal.protein - got('protein')) + Math.abs(got('kcal') - goal.kcal) / 20 +
-        (cover('almuerzo') && cover('almuerzo') === cover('cena') ? 15 : 0);
-    }, 0);
-    if (cost < low) { low = cost; best = days; }
+  for (let n = 0; n < 4000; n++) {
+    const pool = pools[random(pools.length)], a = random(7), b = random(pool.length);
+    const both = () => cost(a) + (b < 7 ? cost(b) : 0);
+    const swap = () => { [pool[a], pool[b]] = [pool[b], pool[a]]; };
+    const before = both();
+    swap();
+    if (both() > before) swap();
   }
-  return best.map(dishes => Object.fromEntries(dishes.map(x => [x.meal, x.name])));
+  return Array.from({ length: 7 }, (_, d) => Object.fromEntries(pools.map(p => [p[d].meal, p[d].name])));
 }
 
 // La siguiente idea de ese momento que no esté en ningún día de la semana.
