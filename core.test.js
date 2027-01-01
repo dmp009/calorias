@@ -269,7 +269,7 @@ test('presupuesto de cada comida', () => {
 });
 
 test('datos de las ideas', () => {
-  for (const [m, n] of Object.entries({ desayuno: 20, almuerzo: 19, cena: 19, snack: 17 })) assert.equal(IDEAS.filter(i => i.meal === m).length, n, m);
+  for (const [m, n] of Object.entries({ desayuno: 26, almuerzo: 25, cena: 25, snack: 23 })) assert.equal(IDEAS.filter(i => i.meal === m).length, n, m);
   assert.equal(new Set(IDEAS.map(i => i.name)).size, IDEAS.length);
   for (const idea of IDEAS) {
     assert.equal(hasMilk(idea.name), false, idea.name);
@@ -278,6 +278,12 @@ test('datos de las ideas', () => {
       assert.equal(hasMilk(name), false, name);
     }
   }
+});
+
+test('las ideas se hacen sin horno, parrilla ni olla a presión', () => {
+  for (const { name, how = '', items } of IDEAS) assert.doesNotMatch([name, how, ...items.map(i => i[0])].join(' '), /horno|parrilla|presión|freidora/i, name);
+  const old = IDEAS.find(i => i.was);
+  assert.equal(planIdea(IDEAS, { kcal: 2000 }, FOODS, old.meal, old.was).name, old.name);
 });
 
 test('ideas escaladas al objetivo', () => {

@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 21;
+export const VERSION = 22;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -112,7 +112,7 @@ export function pickIdeas(ideas, meal, budget, foods, date) {
 // El menú guarda solo nombres: los gramos salen del objetivo del momento.
 export function planIdea(ideas, goal, foods, meal, name) {
   const list = ideas.filter(i => i.meal === meal);
-  return scaleIdea(list.find(i => i.name === name) ?? list[0], goal.kcal * SHARE[meal], foods);
+  return scaleIdea(list.find(i => i.name === name || i.was === name) ?? list[0], goal.kcal * SHARE[meal], foods);
 }
 
 // Semana de lunes a domingo sin repetir ideas: parte de una al azar y conserva los cambios que la acercan al objetivo.
@@ -459,6 +459,7 @@ const CHAT_RULES = `Eres el asistente de una app de calorías. Responde en espa�
 - No escribas en «respuesta» las calorías ni la proteína de la comida propuesta: las calcula la app.
 - Para lo que queda del día usa solo las cifras dadas.
 - Para proponer comidas usa los alimentos habituales o los que el usuario diga que tiene.
+- En casa solo hay estufa, sartén, olla y microondas: no propongas horno, freidora de aire, parrilla ni olla a presión.
 - No digas que has guardado nada: el usuario revisa y guarda.
 - Lo marcado como YA REGISTRADO no se repite: si el usuario añade algo, pon solo lo nuevo; si quiere corregirlo o quitarlo, deja la lista vacía y dile que lo cambie en Hoy.
 - No des consejos médicos, no propongas saltarse comidas ni cambies los objetivos.

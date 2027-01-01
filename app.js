@@ -1067,7 +1067,8 @@ const thumb = items => {
 
 // `expected`: kcal previstas para la comida. `plan` ({ day, redraw }) solo desde el plan, donde añadir no lleva a Hoy.
 function ideaCard(idea, meal, expected, plan) {
-  const units = new Map(IDEAS.find(i => i.name === idea.name).items.map(([name, , unit]) => [name, unit]));
+  const base = IDEAS.find(i => i.name === idea.name);
+  const units = new Map(base.items.map(([name, , unit]) => [name, unit]));
   const summary = h('p', { 'aria-live': 'polite' }), portions = h('p', { class: 'muted' });
   const gap = h('p', { class: 'warn', 'aria-live': 'polite' });
   const draft = plan && `${plan.day}|${meal}|${idea.name}`, unsaved = plan && drafts[draft];
@@ -1114,7 +1115,7 @@ function ideaCard(idea, meal, expected, plan) {
     if (!addEntries(editor.items(), meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) return;
     if (plan) logged.hidden = false;
     else show('hoy');
-  }, h('h2', { tabindex: '-1' }, idea.name + (idea.edited ? ' (editada)' : '')), summary, portions, gap, fields, logged,
+  }, h('h2', { tabindex: '-1' }, idea.name + (idea.edited ? ' (editada)' : '')), summary, portions, base.how && !idea.edited && h('p', { class: 'muted' }, `Cómo hacerlo: ${base.how}`), gap, fields, logged,
   h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary', 'aria-label': `Añadir: ${idea.name}` }, 'Añadir'), edit)), saveBox);
 }
 
