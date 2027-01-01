@@ -1,5 +1,5 @@
 // Al cambiar cualquier archivo de la app, subir la versión.
-const CACHE = 'calorias-v19';
+const CACHE = 'calorias-v20';
 const FILES = ['./', './index.html', './style.css', './app.js', './core.js', './foods.js', './ideas.js', './photos.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   './img/wrap.webp', './img/wrap-mini.webp',
