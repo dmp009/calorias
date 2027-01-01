@@ -21,7 +21,7 @@ def main(zip_path):
             v = item['label']
             foods.append({'name': name, 'aliases': item['aliases'], 'kcal100': v['kcal'], 'protein100': v['protein'],
                           'carbs100': v['carbs'], 'fat100': v['fat'],
-                          'portions': [{'label': label, 'grams': grams} for label, grams in item['portions']]})
+                          'portions': [{'label': label, 'grams': grams} for label, grams in item['portions']], 'label': True})
             continue
         if src is None:
             errors.append(f'{name}: no existe el fdcId {item["fdcId"]}')

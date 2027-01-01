@@ -2,6 +2,7 @@ import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
   pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
+  labelNames, withLabels, planMeal, editPlan,
 } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
@@ -49,6 +50,7 @@ let addMode = 'buscar';
 let mealsMode = 'ideas';
 let ideaMeal = null;   // null = según la hora
 let addMeal = null;   // null = según la hora
+let drafts = {};   // cambios del plan aún sin guardar, por día, momento e idea: redibujar no debe perderlos
 let planDay = null;   // 0 = lunes; null = el del día elegido en Hoy
 let memo = {};   // página de Hoy: { date, i }
 let progDay = null, progMonth = null;   // null = hoy
@@ -186,6 +188,7 @@ function show(name) {
     else b.removeAttribute('aria-current');
   }
   shownDate = localDate();
+  if (current !== 'comidas') drafts = {};
   urls = urls.filter(([url, el]) => detail?.contains(el) || URL.revokeObjectURL(url));
   view.className = current === 'hoy' ? 'hoy' : '';
   view.replaceChildren();
@@ -467,18 +470,10 @@ function openDetail(date, meal) {
     removePhoto,
     button('Guardar como comida', () => {
       openMenu(false);
-      const name = h('input', { type: 'text', value: MEAL_NAMES[meal], maxlength: 60 });
-      saveBox.replaceChildren(form(() => {
-        const n = name.value.trim();
-        if (!n) return toast('Escribe un nombre para la comida.');
+      saveAsMeal(saveBox, MEAL_NAMES[meal], () => {
         if (!list.every(e => !(e.id in changed) || changed[e.id] > 0)) return toast('Todos los gramos deben ser mayores que 0.');
-        const items = list.map(e => pickItem({ ...e, grams: gramsOf(e) }));
-        if (commit(s => s.meals.push({ id: newId(), name: n, items }))) {
-          saveBox.replaceChildren();
-          toast('Guardada en Comidas.');
-        }
-      }, field('Nombre de la comida', name), h('button', { type: 'submit', class: 'primary' }, 'Guardar')));
-      name.focus();
+        return list.map(e => pickItem({ ...e, grams: gramsOf(e) }));
+      });
     }),
     button('Borrar todo', () => {
       if (removeEntries(list, `${MEAL_NAMES[meal]}: todo borrado.`)) close();
@@ -505,6 +500,22 @@ function openDetail(date, meal) {
   dlg.showModal();
   choose(0);   // con el diálogo ya abierto: antes la regla no se puede desplazar
   paintPhoto();
+}
+
+// `getItems` avisa y no devuelve nada si hay algo que corregir.
+function saveAsMeal(box, value, getItems) {
+  const name = h('input', { type: 'text', value, maxlength: 60 });
+  box.replaceChildren(form(() => {
+    const n = name.value.trim();
+    if (!n) return toast('Escribe un nombre para la comida.');
+    const items = getItems();
+    if (!items) return;
+    if (commit(s => s.meals.push({ id: newId(), name: n, items }))) {
+      box.replaceChildren();
+      toast('Guardada en Comidas.');
+    }
+  }, field('Nombre de la comida', name), h('button', { type: 'submit', class: 'primary' }, 'Guardar')));
+  name.focus();
 }
 
 // `changes` (id → gramos) se guarda en el mismo paso; Deshacer deja los registros como estaban.
@@ -545,14 +556,19 @@ function viewAdd() {
   const meal = mealSelect(addMeal ?? defaultMeal());
   meal.addEventListener('change', () => { addMeal = meal.value; });
   const body = h('div');
-  const modes = { foto: ['Foto', addPhoto], buscar: ['Buscar', addSearch], mano: ['A mano', addManual] };
+  const add = item => addEntries([item], meal.value);
+  const modes = {
+    foto: ['Foto', () => addPhoto(body, meal)],
+    buscar: ['Buscar', () => addSearch(body, add)],
+    mano: ['A mano', () => addManual(body, add)],
+  };
   const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Forma de añadir' });
   const open = key => {
     addMode = key;
     tabs.replaceChildren(...Object.entries(modes).map(([k, [label]]) =>
       button(label, () => open(k), { class: 'grow', 'aria-pressed': String(k === key) })));
     body.replaceChildren();
-    modes[key][1](body, meal);
+    modes[key][1]();
   };
   view.append(h('h1', {}, 'Añadir'),
     h('p', { class: 'muted' }, `Se añadirá a: ${dateLabel(day())}`),
@@ -560,7 +576,7 @@ function viewAdd() {
   open(addMode);
 }
 
-function foodPanel(food, meal) {
+function foodPanel(food, onAdd) {
   const unit = h('select', {}, h('option', { value: '1' }, 'Gramos'),
     food.portions.map(p => h('option', { value: String(p.grams) }, `${p.label} (${nf1.format(p.grams)} g)`)));
   const amount = numberInput(food.portions.length ? '1' : '100');
@@ -578,21 +594,22 @@ function foodPanel(food, meal) {
   return form(() => {
     const g = grams();
     if (!(g > 0)) return toast('Escribe una cantidad mayor que 0.');
-    addEntries([{ ...food, grams: g }], meal.value);
+    onAdd({ ...food, grams: g });
   }, h('h2', {}, food.name), h('p', { class: 'muted' }, `${fmt(food.kcal100)} kcal por 100 g`), milkNote(food.name),
   field('Medida', unit), field('Cantidad', amount), preview, h('button', { type: 'submit', class: 'primary' }, 'Añadir'));
 }
 
-function addSearch(body, meal) {
+// Con `onChoose`, tocar un alimento lo elige sin pedir cantidad.
+function addSearch(body, onAdd, onChoose) {
   const q = h('input', { type: 'search', autocomplete: 'off', enterkeyhint: 'search', placeholder: 'Ej. arroz, pollo, palta' });
   const panel = h('section', { class: 'card', hidden: true });
   const local = h('ul');
   const packed = h('div');
-  const pick = food => {
+  const pick = onChoose ?? (food => {
     panel.hidden = false;
-    panel.replaceChildren(foodPanel(food, meal));
+    panel.replaceChildren(foodPanel(food, onAdd));
     panel.scrollIntoView({ block: 'nearest' });
-  };
+  });
   const rows = foods => foods.map(f => h('li', {},
     button('', () => pick(f), { class: 'item' })));
   const fill = (ul, foods) => {
@@ -633,9 +650,9 @@ function addSearch(body, meal) {
     panel, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL), USDA FoodData Central y etiquetas de productos.'));
 }
 
-function addManual(body, meal) {
+function addManual(body, onItem, startGrams) {
   const name = h('input', { type: 'text', maxlength: 80 });
-  const grams = numberInput(), kcal = numberInput(), protein = numberInput(), carbs = numberInput(), fat = numberInput();
+  const grams = numberInput(startGrams ? dec(startGrams) : ''), kcal = numberInput(), protein = numberInput(), carbs = numberInput(), fat = numberInput();
   body.append(card(form(() => {
     const n = name.value.trim(), g = parseNum(grams.value), k = parseNum(kcal.value);
     const p = protein.value.trim() ? parseNum(protein.value) : 0;
@@ -648,12 +665,106 @@ function addManual(body, meal) {
       item[key] = v * 100 / g;
     }
     if (k / g > 9.02 || p > g) return toast('Revisa las cifras: no son posibles para esos gramos.');
-    if (addEntries([item], meal.value)) {
+    if (onItem(item)) {
       for (const i of [name, grams, kcal, protein, carbs, fat]) i.value = '';
     }
   }, field('Nombre', name), field('Gramos', grams), field('Calorías totales (kcal)', kcal),
   field('Proteína total en gramos (opcional)', protein), field('Carbohidratos totales en gramos (opcional)', carbs),
-  field('Grasa total en gramos (opcional)', fat), h('button', { type: 'submit', class: 'primary' }, 'Añadir'))));
+  field('Grasa total en gramos (opcional)', fat), h('button', { type: 'submit', class: 'primary' }, startGrams ? 'Cambiar' : 'Añadir'))));
+}
+
+/* ---------- editor de ingredientes ---------- */
+
+// Con `grams` sustituye un alimento; sin él, añade uno pidiendo la cantidad.
+function pickFood(title, grams, onPick) {
+  if (detail) return;
+  const opener = document.activeElement;
+  const dlg = h('dialog', { class: 'det list', 'aria-label': title });
+  const close = () => {
+    if (!dlg.isConnected) return;   // el evento `close` llega después: no debe quitar el foco de lo recién elegido
+    document.body.append(toastBox);
+    if (dlg.open) dlg.close();
+    dlg.remove();
+    if (detail === dlg) detail = null;
+    opener?.focus();
+  };
+  dlg.addEventListener('close', close);
+  const pick = item => { close(); onPick(item); };
+  const search = h('div'), manual = h('div', { hidden: true });
+  addSearch(search, pick, grams && (food => pick({ ...food, grams })));
+  addManual(manual, pick, grams);
+  const byHand = button('Escribir a mano', () => {
+    manual.hidden = !manual.hidden;
+    byHand.setAttribute('aria-expanded', String(!manual.hidden));
+    if (!manual.hidden) manual.scrollIntoView({ block: 'nearest' });
+  }, { 'aria-expanded': 'false' });
+  dlg.append(h('div', { class: 'row between' }, h('h2', { class: 'grow' }, title), button('✕', close, { 'aria-label': 'Cerrar' })),
+    search, byHand, h('p'), manual);
+  document.body.append(dlg);
+  detail = dlg;
+  dlg.showModal();
+}
+
+// No es un formulario: va dentro del de quien lo usa.
+function itemEditor(start, onChange = () => {}) {
+  const rows = [];
+  const list = h('ul', { class: 'editor' });
+  const total = h('p', { 'aria-live': 'polite' });
+  const items = () => rows.map(r => pickItem({ ...r.item, grams: parseNum(r.grams.value) }));
+  const paint = () => {
+    const now = items().map(i => ({ ...i, grams: i.grams > 0 ? i.grams : 0 }));
+    rows.forEach((r, n) => { r.info.textContent = `${fmt(itemKcal(now[n]))} kcal`; });
+    const t = totals(now);
+    total.textContent = `Total: ${fmt(t.kcal)} kcal · P ${fmt(t.protein)} g · C ${fmt(t.carbs)} g · G ${fmt(t.fat)} g`;
+  };
+  const changed = () => { paint(); onChange(); };
+  const makeRow = item => {
+    const row = { item, grams: numberInput(item.grams == null ? '' : dec(item.grams), { 'aria-label': `${item.name}: gramos` }), info: h('span', { class: 'muted grow' }) };
+    row.grams.addEventListener('input', changed);
+    row.li = h('li', {}, h('p', {}, item.name), milkNote(item.name),
+      h('div', { class: 'row' }, row.grams, h('span', { class: 'muted' }, 'g'), row.info,
+        button('Cambiar', e => {
+          e.currentTarget.focus();   // Safari no enfoca al tocar: así el foco vuelve aquí
+          const g = parseNum(row.grams.value);
+          pickFood(`Cambiar ${item.name}`, g > 0 ? g : 100, food => {
+            const next = makeRow(food);
+            rows[rows.indexOf(row)] = next;
+            row.li.replaceWith(next.li);
+            next.li.querySelector('button').focus();
+            changed();
+          });
+        }, { 'aria-label': `Cambiar ${item.name}` }),
+        button('Quitar', () => {
+          const at = rows.indexOf(row);
+          rows.splice(at, 1);
+          row.li.remove();
+          changed();
+          toast(`Quitado: ${item.name}.`, { label: 'Deshacer', run: () => {
+            rows.splice(at, 0, row);
+            list.insertBefore(row.li, rows[at + 1]?.li ?? null);
+            changed();
+          } });
+        }, { 'aria-label': `Quitar ${item.name}` })));
+    return row;
+  };
+  const append = item => {
+    const row = makeRow(item);
+    rows.push(row);
+    list.append(row.li);
+  };
+  start.forEach(append);
+  paint();
+  const el = h('div', {}, list, button('Añadir ingrediente', e => {
+    e.currentTarget.focus();
+    pickFood('Añadir ingrediente', undefined, food => { append(food); changed(); });
+  }), total);
+  const check = () => {
+    const now = items();
+    const problem = !now.length ? 'No queda ningún alimento.' : now.some(i => !(i.grams > 0)) && 'Todos los gramos deben ser mayores que 0.';
+    if (problem) toast(problem);
+    return !problem;
+  };
+  return { el, items, check };
 }
 
 /* ---------- Gemini: la clave solo viaja a Google ---------- */
@@ -710,13 +821,14 @@ function directPhoto(review, result) {
     shot.onerror = () => { shot.hidden = true; };
     shot.src = track(file, shot);
     let image, used;
+    const names = labelNames(FOODS);
     try {
       image = await getImage();
       const reply = await withFallback((model, classic) => {
         used = model;
         return classic
-          ? gemini(`models/${model}:generateContent`, key, geminiClassicBody(image))
-          : gemini('interactions', key, geminiBody(image, model));
+          ? gemini(`models/${model}:generateContent`, key, geminiClassicBody(image, names))
+          : gemini('interactions', key, geminiBody(image, model, names));
       }, ms => {
         status.textContent = 'Gemini está ocupado. Reintentando…';
         return new Promise(r => setTimeout(r, ms));
@@ -725,7 +837,8 @@ function directPhoto(review, result) {
     } catch (e) {
       result.replaceChildren(shot, h('p', { role: 'alert' }, e.message),
         e.details ? h('p', { class: 'muted' }, `Detalle (versión ${VERSION}): ${e.details.join(' · ')}`) : '',
-        image ? button('Reintentar con la misma foto', () => analyze(() => image, file)) : '', h('p'));
+        image ? h('div', { class: 'row' }, button('Reintentar con la misma foto', () => analyze(() => image, file)),
+          button('Armar la lista a mano', () => review([], undefined, file))) : '', h('p'));
     }
     buttons.forEach(b => { b.disabled = false; });
   };
@@ -741,7 +854,7 @@ function directPhoto(review, result) {
     return [b, input];
   };
   return card(h('div', { class: 'row' }, picker('Hacer foto', { capture: 'environment' }, 'primary grow'), picker('Elegir imagen', {}, 'grow')),
-    h('p', { class: 'muted' }, 'La foto se envía a Google para analizarla. Encuadra solo la comida.'));
+    h('p', { class: 'muted' }, 'La foto y los nombres de tus productos se envían a Google para analizarla. Encuadra solo la comida.'));
 }
 
 function addPhoto(body, meal) {
@@ -766,24 +879,12 @@ function addPhoto(body, meal) {
     }
   };
   const review = (items, model, file) => {
-    const rows = items.map(item => {
-      const grams = numberInput(dec(item.grams));
-      const info = h('span', { class: 'muted' });
-      const row = { item, grams, removed: false };
-      const update = () => { info.textContent = `${fmt(itemKcal({ ...item, grams: parseNum(grams.value) ?? 0 }))} kcal`; };
-      grams.addEventListener('input', update);
-      update();
-      const li = h('li', {}, field(`${item.name}: gramos`, grams), milkNote(item.name),
-        h('div', { class: 'row between' }, info, button('Quitar', () => { row.removed = true; li.remove(); }, { 'aria-label': `Quitar ${item.name}` })), h('p'));
-      return Object.assign(row, { li });
-    });
+    const editor = itemEditor(withLabels(items, FOODS));
     const shot = file && h('img', { class: 'shot', alt: 'Foto elegida' });
     if (shot) shot.src = track(file, shot);
-    result.replaceChildren(...[shot, card(h('h2', {}, 'Estimación: revisa los gramos'), model ? h('p', { class: 'muted' }, `Analizado con ${model}`) : '', form(() => {
-      const chosen = rows.filter(r => !r.removed).map(r => ({ ...r.item, grams: parseNum(r.grams.value) }));
-      if (!chosen.length) return toast('No queda ningún alimento.');
-      if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
-      const date = addEntries(chosen, meal.value);
+    result.replaceChildren(...[shot, card(h('h2', {}, 'Estimación: revisa los alimentos'), model ? h('p', { class: 'muted' }, `Analizado con ${model}`) : '', form(() => {
+      if (!editor.check()) return;
+      const date = addEntries(editor.items(), meal.value);
       if (!date) return;
       result.replaceChildren();
       paste.value = '';
@@ -793,7 +894,7 @@ function addPhoto(body, meal) {
       storePhoto(key, file, { replace: false }).then(
         () => { if (current === 'hoy') show('hoy'); },
         () => toast('La comida se guardó, pero la foto no.'));
-    }, h('ul', {}, rows.map(r => r.li)), h('button', { type: 'submit', class: 'primary' }, 'Guardar')))].filter(Boolean));
+    }, editor.el, h('button', { type: 'submit', class: 'primary' }, 'Guardar')))].filter(Boolean));
   };
 
   body.append(directPhoto(review, result), result, h('details', { class: 'card', open: !geminiKey() },
@@ -830,7 +931,7 @@ function mealIdeas(body) {
   const ideas = pickIdeas(IDEAS, meal, budget, FOODS, date);
   const list = h('div');
   let start = 0;
-  const draw = () => list.replaceChildren(...[0, 1, 2].map(i => ideaCard(ideas[(start + i) % ideas.length], meal)));
+  const draw = () => list.replaceChildren(...[0, 1, 2].map(i => ideaCard(ideas[(start + i) % ideas.length], meal, budget.kcal)));
   draw();
 
   body.append(...[
@@ -859,38 +960,57 @@ const thumb = items => {
   return key && h('img', { class: 'cardpic', src: `./img/${key}.webp`, alt: '', loading: 'lazy' });
 };
 
-// Desde el plan, añadir no lleva a Hoy.
-function ideaCard(idea, meal, inPlan) {
-  const base = IDEAS.find(i => i.name === idea.name).items;
-  const inputs = idea.items.map(i => numberInput(dec(i.grams)));
-  const items = () => idea.items.map((i, n) => ({ ...i, grams: parseNum(inputs[n].value) }));
+// `expected`: kcal previstas para la comida. `plan` ({ day, redraw }) solo desde el plan, donde añadir no lleva a Hoy.
+function ideaCard(idea, meal, expected, plan) {
+  const units = new Map(IDEAS.find(i => i.name === idea.name).items.map(([name, , unit]) => [name, unit]));
   const summary = h('p', { 'aria-live': 'polite' }), portions = h('p', { class: 'muted' });
+  const gap = h('p', { class: 'warn', 'aria-live': 'polite' });
+  const draft = plan && `${plan.day}|${meal}|${idea.name}`, unsaved = plan && drafts[draft];
+  let touched = idea.edited || !!unsaved;
   const update = () => {
-    const now = items().map(i => ({ ...i, grams: i.grams > 0 ? i.grams : 0 }));
+    const now = editor.items().map(i => ({ ...i, grams: i.grams > 0 ? i.grams : 0 }));
     const t = totals(now);
-    portions.textContent = now.map((i, n) => {
-      const unit = base[n][2], count = +(i.grams / unit).toFixed(6);
+    portions.textContent = now.map(i => {
+      const count = +(i.grams / units.get(i.name)).toFixed(6);
       return `${i.name} ${dec(i.grams)} g` + (count > 0 && Number.isInteger(count) ? ` (${count} ${count === 1 ? 'unidad' : 'unidades'})` : '');
     }).join(' · ');
     summary.textContent = `${fmt(t.kcal)} kcal · P ${fmt(t.protein)} g · C ${fmt(t.carbs)} g · G ${fmt(t.fat)} g`;
+    const diff = t.kcal - expected;
+    gap.textContent = `Unas ${fmt(Math.abs(diff))} kcal ${diff < 0 ? 'menos' : 'más'} de lo previsto para ${THIS_MEAL[meal]}.`;
+    gap.hidden = !touched || Math.abs(diff) <= 0.05 * expected;
   };
-  for (const input of inputs) input.addEventListener('input', update);
+  const editor = itemEditor(unsaved || idea.items, () => {
+    touched = true;
+    if (plan) drafts[draft] = editor.items();
+    update();
+  });
   update();
-  const fields = h('div', { hidden: true }, idea.items.map((i, n) => field(`${i.name}: gramos`, inputs[n])));
-  const edit = button('Cambiar gramos', () => {
+  const saveBox = h('div');
+  const savePlan = (items, message) => {
+    if (!commit(s => { s.plan = editPlan(s.plan, plan.day, meal, items); })) return;
+    delete drafts[draft];
+    plan.redraw(`[data-edit=${meal}]`);
+    toast(message);
+  };
+  const actions = plan
+    ? [button('Guardar en el plan', () => { if (editor.check()) savePlan(editor.items(), 'Guardado en el plan.'); }),
+      idea.edited && button('Volver a la original', () => savePlan(null, 'Vuelve la idea original.'))]
+    : button('Guardar en Mis comidas', () => saveAsMeal(saveBox, idea.name, () => editor.check() && editor.items()));
+  const fields = h('div', { hidden: !unsaved }, editor.el, h('div', { class: 'row' }, actions), h('p'));
+  const edit = button('Editar', () => {
     fields.hidden = !fields.hidden;
     edit.setAttribute('aria-expanded', String(!fields.hidden));
-  }, { 'aria-expanded': 'false', 'aria-label': `Cambiar gramos: ${idea.name}` });
-  const logged = inPlan && h('p', { class: 'muted', hidden: !state.entries.some(e => e.date === day() && e.meal === meal) },
+  }, { 'data-edit': meal, 'aria-expanded': String(!!unsaved), 'aria-label': `Editar: ${idea.name}` });
+  const logged = plan && h('p', { class: 'muted', hidden: !state.entries.some(e => e.date === day() && e.meal === meal) },
     `Ya registraste ${THIS_MEAL[meal]}: lo que añadas se sumará.`);
+  // El nombre de la comida se pide en otro formulario, fuera de este.
   return card(thumb(idea.items), form(() => {
-    const chosen = items();
-    if (chosen.some(i => !(i.grams > 0))) return toast('Todos los gramos deben ser mayores que 0.');
-    if (!addEntries(chosen, meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) return;
-    if (inPlan) logged.hidden = false;
+    if (!editor.check()) return;
+    if (!addEntries(editor.items(), meal, `«${idea.name}» añadida a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`)) return;
+    if (plan) logged.hidden = false;
     else show('hoy');
-  }, h('h2', { tabindex: '-1' }, idea.name), summary, portions, fields, logged,
-  h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary', 'aria-label': `Añadir: ${idea.name}` }, 'Añadir'), edit)));
+  }, h('h2', { tabindex: '-1' }, idea.name + (idea.edited ? ' (editada)' : '')), summary, portions, gap, fields, logged,
+  h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary', 'aria-label': `Añadir: ${idea.name}` }, 'Añadir'), edit)), saveBox);
 }
 
 // Sin almacenamiento, o con algo que no es una lista, la compra aparece sin marcar.
@@ -919,6 +1039,7 @@ function mealPlan(body) {
     const previous = state.plan, marks = readMarks();
     if (!commit(s => { s.plan = planWeek(IDEAS, t, FOODS, Date.now() % 2147483646 + 1); })) return;
     writeMarks([]);
+    drafts = {};
     redraw('[data-day][aria-pressed=true]');
     if (previous) toast('Plan nuevo creado.', { label: 'Deshacer', run: () => {
       if (!commit(s => { s.plan = previous; })) return;
@@ -934,7 +1055,7 @@ function mealPlan(body) {
   }
   const date = day();
   const chosen = planDay ?? (new Date(`${date}T12:00`).getDay() + 6) % 7;
-  const dishes = Object.keys(THIS_MEAL).map(meal => [meal, planIdea(IDEAS, t, FOODS, meal, plan[chosen][meal])]);
+  const dishes = Object.keys(THIS_MEAL).map(meal => [meal, planMeal(IDEAS, t, FOODS, plan[chosen], meal)]);
   const sum = totals(dishes.flatMap(([, idea]) => idea.items));
   // Las porciones no crecen sin límite: con metas muy altas, o tras cambiar de meta, el día puede no cuadrar.
   const short = [Math.abs(sum.kcal - t.kcal) > 0.06 * t.kcal && `${fmt(Math.abs(sum.kcal - t.kcal))} kcal ${sum.kcal < t.kcal ? 'menos' : 'más'}`,
@@ -951,7 +1072,8 @@ function mealPlan(body) {
     ...dishes.flatMap(([meal, idea]) => [h('div', { class: 'row between' }, h('b', { class: 'grow' }, MEAL_NAMES[meal]),
       button('Cambiar', () => {
         if (commit(s => { s.plan = swapMeal(IDEAS, s.plan, chosen, meal); })) redraw(`[data-swap=${meal}]`);
-      }, { 'data-swap': meal, 'aria-label': `Cambiar comida: ${idea.name}` })), ideaCard(idea, meal, true)]),
+      }, { 'data-swap': meal, 'aria-label': `Cambiar comida: ${idea.name}` })),
+    ideaCard(idea, meal, totals(planIdea(IDEAS, t, FOODS, meal, idea.name).items).kcal, { day: chosen, redraw })]),
     h('div', { class: 'row' }, button('Lista de compra', openShopping, { class: 'primary grow' }), button('Crear otro plan', create, { class: 'grow' })),
     footnote,
   ].filter(Boolean));

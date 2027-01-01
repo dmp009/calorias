@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
-  mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList, pendingMeals } from './core.js';
+  mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
+  labelNames, withLabels, planMeal, editPlan, geminiClassicBody, emptyState } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
 
@@ -493,4 +494,60 @@ test('recordatorios de comidas', () => {
   for (const bad of [null, [], 'x', { cena: '24:00' }, { cena: '9:00' }, { cena: '12:60' }, { cena: 9 }, { merienda: '17:00' }]) {
     assert.ok(!validState({ ...s, reminders: bad }), JSON.stringify(bad));
   }
+});
+
+test('Gemini recibe los nombres de los productos', () => {
+  const names = ['Uno (U)', 'Dos'];
+  assert.match(geminiBody('x', 'm', names).input[1].text, /nombre exactamente así.*Uno \(U\); Dos$/s);
+  assert.match(geminiClassicBody('x', names).contents[0].parts[1].text, /Uno \(U\); Dos$/);
+  assert.deepEqual(geminiBody('x', 'm', []), geminiBody('x', 'm'));
+  assert.deepEqual(geminiClassicBody('x', []), geminiClassicBody('x'));
+  assert.ok(!geminiBody('x', 'm').input[1].text.includes('Suelo usar'));
+  const known = labelNames(FOODS);
+  assert.ok(known.includes('Crutones para ensalada (U)'));
+  assert.ok(!known.some(n => n.includes('crud')));
+});
+
+test('la etiqueta manda sobre la estimación', () => {
+  const label = FOODS.find(f => f.name === 'Crutones para ensalada (U)');
+  const other = { name: 'Zanahoria', grams: 40, kcal100: 35, protein100: 1 };
+  const [a, b] = withLabels([{ name: 'CRUTONES PARA ENSALADA (u)', grams: 25, kcal100: 1, protein100: 0 }, other], FOODS);
+  assert.deepEqual(a, pickItem({ ...label, grams: 25 }));
+  assert.equal(b, other);
+});
+
+test('los alimentos con etiqueta están marcados', () => {
+  const source = JSON.parse(readFileSync(new URL('./scripts/foods_es.json', import.meta.url), 'utf8'));
+  assert.deepEqual(FOODS.filter(f => f.label).map(f => f.name), source.filter(f => f.label).map(f => f.name));
+});
+
+test('cambios guardados en el plan', () => {
+  const goal = { kcal: 2000, protein: 120 };
+  const plan = planWeek(IDEAS, goal, FOODS, 7);
+  const state = p => ({ ...emptyState(), plan: p });
+  const item = { name: 'constructor', grams: 33, kcal100: 100, protein100: 5 };
+  const copy = structuredClone(plan);
+  const edited = editPlan(plan, 0, 'cena', [{ ...item, label: true }]);
+  assert.deepEqual(plan, copy);
+  assert.deepEqual(edited[0].edits, { cena: [item] });
+  assert.ok(validState(state(plan)) && validState(state(edited)));
+  assert.ok(validState(JSON.parse(JSON.stringify(state(edited)))));
+  for (const edits of [null, [], { merienda: [item] }, { cena: [] }, { cena: item }, { cena: [{ ...item, grams: -1 }] }]) {
+    assert.ok(!validState(state(plan.map((d, i) => i ? d : { ...d, edits }))), JSON.stringify(edits));
+  }
+  const dish = planMeal(IDEAS, goal, FOODS, edited[0], 'cena');
+  assert.deepEqual(dish, { name: plan[0].cena, items: [item], edited: true });
+  assert.equal(planMeal(IDEAS, goal, FOODS, plan[0], 'cena').edited, false);
+  assert.deepEqual(editPlan(edited, 0, 'cena', null), plan);
+  const two = editPlan(edited, 0, 'snack', [item]);
+  assert.deepEqual(editPlan(two, 0, 'cena', null)[0].edits, { snack: [item] });
+  const frozen = structuredClone(two);
+  const swapped = swapMeal(IDEAS, two, 0, 'cena');
+  assert.notEqual(swapped[0].cena, two[0].cena);
+  assert.deepEqual(swapped[0].edits, { snack: [item] });
+  assert.deepEqual(two, frozen);
+
+  const sections = shoppingList(IDEAS, SHOP, edited, goal, FOODS);
+  assert.equal(sections.at(-1).section, 'Otros');
+  assert.deepEqual(sections.at(-1).items, [{ label: 'constructor', amount: 40, unit: 'g' }]);
 });

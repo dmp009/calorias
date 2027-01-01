@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 17;
+export const VERSION = 19;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -147,7 +147,26 @@ export function swapMeal(ideas, plan, day, meal) {
   const used = new Set(plan.map(d => d[meal]));
   const at = Math.max(0, names.indexOf(plan[day][meal]));   // una que ya no existe se muestra como la primera
   const next = [...names.slice(at + 1), ...names.slice(0, at)].find(n => !used.has(n));
-  return plan.map((d, i) => i === day && next ? { ...d, [meal]: next } : d);
+  return plan.map((d, i) => i === day && next ? { ...editPlan([d], 0, meal, null)[0], [meal]: next } : d);
+}
+
+// Lo cambiado a mano manda sobre la idea, con sus gramos fijos.
+export function planMeal(ideas, goal, foods, day, meal) {
+  const idea = planIdea(ideas, goal, foods, meal, day[meal]);
+  const items = day.edits?.[meal];
+  return { name: idea.name, items: items ?? idea.items, edited: !!items };
+}
+
+// Con `items` a null se vuelve a la idea original.
+export function editPlan(plan, day, meal, items) {
+  return plan.map((d, i) => {
+    if (i !== day) return d;
+    const { edits, ...rest } = d;
+    const next = { ...edits };
+    if (items) next[meal] = items.map(pickItem);
+    else delete next[meal];
+    return Object.keys(next).length ? { ...rest, edits: next } : rest;
+  });
 }
 
 // Compra de la semana, por secciones; los factores de `shop` pasan de cocinado a crudo.
@@ -155,14 +174,15 @@ export function shoppingList(ideas, shop, plan, goal, foods) {
   const rows = new Map();
   for (const day of plan) {
     for (const meal of Object.keys(SHARE)) {
-      for (const { name, grams } of planIdea(ideas, goal, foods, meal, day[meal]).items) {
-        const [section, label, factor, unit] = shop[name];
-        if (!rows.has(label)) rows.set(label, { section, label, unit, amount: 0 });
-        rows.get(label).amount += grams * factor;
+      for (const { name, grams } of planMeal(ideas, goal, foods, day, meal).items) {
+        const [section, label, factor, unit] = Object.hasOwn(shop, name) ? shop[name] : ['Otros', name, 1, 'g'];
+        const key = `${section}|${label}`;
+        if (!rows.has(key)) rows.set(key, { section, label, unit, amount: 0 });
+        rows.get(key).amount += grams * factor;
       }
     }
   }
-  return [...new Set(Object.values(shop).map(x => x[0]))].map(section => ({
+  return [...new Set([...Object.values(shop).map(x => x[0]), 'Otros'])].map(section => ({
     section,
     items: [...rows.values()].filter(r => r.section === section).map(({ label, amount, unit }) => {
       const step = unit === 'g' ? 10 : 1;
@@ -211,6 +231,9 @@ const isTimes = x => isObj(x) && Object.entries(x).every(([meal, t]) => MEALS.in
 const isOpt = x => x === undefined || isNum(x);
 const isItem = i => isStr(i.name) && isNum(i.grams) && isNum(i.kcal100) && isNum(i.protein100) && isOpt(i.carbs100) && isOpt(i.fat100);
 
+const isEdits = x => x === undefined || (isObj(x) &&
+  Object.entries(x).every(([meal, items]) => MEALS.includes(meal) && list(items, isItem) && items.length > 0));
+
 function isProfile(p) {
   return isObj(p) && ['h', 'm'].includes(p.sex) && isNum(p.birthYear) && isNum(p.heightCm) && p.heightCm > 0 &&
     [1.2, 1.375, 1.55, 1.725].includes(p.activity) && [300, 400, 500].includes(p.deficit) &&
@@ -226,7 +249,7 @@ export function validState(x) {
     list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
     list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0) &&
     (x.reminders === undefined || isTimes(x.reminders)) &&
-    (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m]))) && x.plan.length === 7));
+    (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m])) && isEdits(d.edits)) && x.plan.length === 7));
 }
 
 // Comidas de hoy cuya hora de aviso ya pasó y siguen sin registrar, por orden de hora.
@@ -296,6 +319,14 @@ export const pickItem = ({ name, grams, kcal100, protein100, carbs100, fat100 })
   ...(carbs100 !== undefined && { carbs100 }), ...(fat100 !== undefined && { fat100 }),
 });
 
+// Productos registrados por su etiqueta; lo que se pesa en crudo no sirve para una foto del plato.
+export const labelNames = foods => foods.filter(f => f.label && !f.name.includes('crud')).map(f => f.name);
+
+export const withLabels = (items, foods) => items.map(item => {
+  const known = foods.find(f => f.label && plain(f.name) === plain(item.name));
+  return known ? pickItem({ ...known, grams: item.grams }) : item;
+});
+
 // Producto de Open Food Facts: sin calorías creíbles se descarta, nunca cuenta como 0.
 export function fromOFF(hit) {
   const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
@@ -360,13 +391,17 @@ const GEMINI_RULES = `Para estimar mejor:
 - Comprueba que las calorías de cada línea corresponden a sus gramos.
 Escribe los nombres en español.`;
 
-export function geminiBody(imageBase64, model) {
+const knownText = names => names.length
+  ? `\nSuelo usar estos productos. Si reconoces uno con seguridad, escribe su nombre exactamente así; si no, describe lo que ves: ${names.join('; ')}`
+  : '';
+
+export function geminiBody(imageBase64, model, names = []) {
   return {
     model,
     store: false,
     input: [
       { type: 'image', data: imageBase64, mime_type: 'image/jpeg' },
-      { type: 'text', text: `${ANALYZE}\n${GEMINI_RULES} Si no hay comida ni etiqueta, deja la lista vacía.` },
+      { type: 'text', text: `${ANALYZE}\n${GEMINI_RULES} Si no hay comida ni etiqueta, deja la lista vacía.${knownText(names)}` },
     ],
     response_format: {
       type: 'text',
@@ -403,8 +438,8 @@ export function parseGemini(response) {
 }
 
 // Petición a la API anterior de Google, por si la nueva falla con todos los modelos.
-export function geminiClassicBody(imageBase64) {
-  return { contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: `${GEMINI_RULES}\n${CLAUDE_PROMPT}` }] }] };
+export function geminiClassicBody(imageBase64, names = []) {
+  return { contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: `${GEMINI_RULES}\n${CLAUDE_PROMPT}${knownText(names)}` }] }] };
 }
 
 // Prueba los modelos en orden; `call(model, classic)` debe lanzar errores con `status`.
