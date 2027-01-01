@@ -2,7 +2,7 @@ import {
   MEALS, STORAGE_KEY, parseNum, localDate, addDays, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
   pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
-  labelNames, withLabels, planMeal, editPlan,
+  labelNames, withLabels, planMeal, editPlan, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat,
 } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
@@ -50,6 +50,12 @@ let addMode = 'buscar';
 let mealsMode = 'ideas';
 let ideaMeal = null;   // null = según la hora
 let addMeal = null;   // null = según la hora
+let chat = [];   // solo en memoria: { who, text, el, items?, saved?, old? }
+let chatText = '';   // borrador del mensaje
+let chatBusy = false;
+let chatStatus = '';
+let chatError = [];
+let drawChat = () => {};   // redibuja el chat que esté en pantalla
 let drafts = {};   // cambios del plan aún sin guardar, por día, momento e idea: redibujar no debe perderlos
 let planDay = null;   // 0 = lunes; null = el del día elegido en Hoy
 let memo = {};   // página de Hoy: { date, i }
@@ -121,8 +127,7 @@ const lastWeight = () => sortedWeights().at(-1)?.kg;
 const goal = (profile = state.profile) => target(profile, lastWeight(), new Date().getFullYear());
 const goalKind = () => state.profile.goal ?? 'perder';
 
-function addEntries(items, meal, message) {
-  const date = day();
+function addEntries(items, meal, message, date = day()) {
   const ok = commit(s => s.entries.push(...items.map(item => ({ id: newId(), date, meal, ...pickItem(item) }))));
   if (!ok) return false;
   memo = { date, i: MEALS.indexOf(meal) };
@@ -721,7 +726,7 @@ function itemEditor(start, onChange = () => {}) {
   const makeRow = item => {
     const row = { item, grams: numberInput(item.grams == null ? '' : dec(item.grams), { 'aria-label': `${item.name}: gramos` }), info: h('span', { class: 'muted grow' }) };
     row.grams.addEventListener('input', changed);
-    row.li = h('li', {}, h('p', {}, item.name), milkNote(item.name),
+    row.li = h('li', {}, h('p', {}, item.name), item.estimated && h('p', { class: 'muted' }, 'Estimado por Gemini'), milkNote(item.name),
       h('div', { class: 'row' }, row.grams, h('span', { class: 'muted' }, 'g'), row.info,
         button('Cambiar', e => {
           e.currentTarget.focus();   // Safari no enfoca al tocar: así el foco vuelve aquí
@@ -909,7 +914,7 @@ function addPhoto(body, meal) {
 
 function viewMeals() {
   const body = h('div');
-  const modes = { ideas: ['Ideas', mealIdeas], plan: ['Plan', mealPlan], mias: ['Mis comidas', savedMeals] };
+  const modes = { ideas: ['Ideas', mealIdeas], plan: ['Plan', mealPlan], mias: ['Mis comidas', savedMeals], chat: ['Chat', mealChat] };
   const tabs = h('div', { class: 'row moments', role: 'group', 'aria-label': 'Tipo de comidas' });
   const open = key => {
     mealsMode = key;
@@ -953,6 +958,106 @@ function mealIdeas(body) {
     }, { class: 'grow' })),
     h('p', { class: 'muted' }, 'Porciones aproximadas, con el peso ya cocinado salvo que el nombre diga lo contrario. Datos de USDA FoodData Central y etiquetas de productos.'),
   ].filter(Boolean));
+}
+
+function chatReply({ text, meal, items, bad }, known, date) {
+  const msg = { who: 'app', text, el: h('div', {}, text && h('p', { class: 'msg' }, text)) };
+  if (bad) msg.el.append(h('p', { class: 'muted' }, 'La comida propuesta tenía cifras imposibles y no la muestro. Pídela de otra forma.'));
+  if (!items.length) return msg;
+  const editor = itemEditor(matchFoods(items, known));
+  const select = mealSelect(meal ?? defaultMeal());
+  const save = h('button', { type: 'submit', class: 'primary' }, 'Guardar');
+  const saveBox = h('div'), note = h('p', { class: 'muted' });
+  const draw = () => { note.textContent = `Se añadirá a: ${dateLabel(date)}${msg.old ? '. Hay una propuesta más reciente abajo' : ''}`; note.hidden = msg.saved || (date === localDate() && !msg.old); };
+  msg.items = editor.items;
+  msg.draw = draw;
+  draw();
+  msg.el.append(card(form(() => {
+    if (!editor.check() || !addEntries(editor.items(), select.value, undefined, date)) return;
+    msg.saved = true;
+    draw();
+    save.disabled = true;
+    save.textContent = 'Guardado';
+  }, editor.el, field('Momento del día', select), note, h('div', { class: 'row' }, save,
+    button('Guardar en Mis comidas', () => saveAsMeal(saveBox, mealTitle(editor.items()).slice(0, 60), () => editor.check() && editor.items())))), saveBox));
+  return msg;
+}
+
+async function sendChat() {
+  const message = chatText.trim(), key = geminiKey();
+  if (!message || chatBusy || !key) return;
+  const date = day();
+  const prompt = chatPrompt({
+    date, today: localDate(), now: defaultMeal(), goal: goal(), entries: state.entries, message,
+    foods: FOODS.map(f => f.name), usual: [...new Set([...Object.keys(SHOP), ...labelNames(FOODS)])],
+    history: chat.map(m => ({ who: m.who, text: m.text, items: m.items?.().filter(i => i.grams > 0), saved: m.saved })),
+  });
+  const known = [...FOODS, ...state.entries.filter(e => e.date === date || e.date === addDays(date, -1))];
+  const mine = { who: 'yo', text: message, el: h('p', { class: 'msg me' }, message) };
+  chat.push(mine);
+  chatText = '';
+  chatError = [];
+  chatBusy = true;
+  chatStatus = 'Pensando…';
+  drawChat();
+  try {
+    const reply = await withFallback((model, classic) => classic
+      ? gemini(`models/${model}:generateContent`, key, chatClassicBody(prompt))
+      : gemini('interactions', key, chatBody(prompt, model)),
+    ms => {
+      chatStatus = 'Gemini está ocupado. Reintentando…';
+      drawChat();
+      return new Promise(r => setTimeout(r, ms));
+    });
+    const answer = chatReply(parseChat(reply), known, date);
+    if (answer.items) for (const m of chat) if (m.items) { m.old = true; m.draw(); }
+    chat.push(answer);
+    chatBusy = false;
+    drawChat();
+    mine.el.scrollIntoView({ block: 'start' });   // la tarjeta es más alta que la pantalla: se lee desde la pregunta
+  } catch (e) {
+    chat = chat.filter(m => m !== mine);
+    chatText = message;
+    chatError = [h('p', { role: 'alert' }, e.message),
+      e.details ? h('p', { class: 'muted' }, `Detalle (versión ${VERSION}): ${e.details.join(' · ')}`) : ''];
+    chatBusy = false;
+    drawChat();
+  }
+}
+
+function mealChat(body) {
+  if (!geminiKey()) {
+    body.append(h('section', { class: 'card notice' }, h('h2', {}, 'Chat'),
+      h('p', {}, 'Con una clave de Gemini puedes contarle a la app qué comiste o pedirle ideas.'),
+      button('Configurar en Ajustes', () => show('ajustes'))));
+    return;
+  }
+  const log = h('div', { role: 'log', 'aria-live': 'polite' });
+  const input = h('textarea', { rows: 2, maxlength: 500, autocomplete: 'off', value: chatText });
+  input.addEventListener('input', () => { chatText = input.value; });
+  const examples = h('div', {}, ['Me comí 2 huevos y una arepa', '¿Qué ceno con pollo y arroz?', '¿Cuánta proteína me falta?'].map(text =>
+    h('p', {}, button(text, () => { input.value = chatText = text; input.focus(); }))));
+  const status = h('p', { role: 'status' }), error = h('div');
+  const send = h('button', { type: 'submit', class: 'primary' }, 'Enviar');
+  const clear = button('Borrar conversación', () => { chat = []; chatError = []; drawChat(); });
+  drawChat = () => {
+    const nodes = chat.map(m => m.el);
+    chat.forEach(m => m.draw?.());   // «Hoy» cambia al pasar la medianoche
+    [...log.children].filter(el => !nodes.includes(el)).forEach(el => el.remove());
+    log.append(...nodes.filter(el => el.parentNode !== log));   // solo lo nuevo, para no releerlo todo
+    examples.hidden = chat.length > 0;
+    clear.hidden = !chat.length;
+    input.value = chatText;
+    input.disabled = send.disabled = clear.disabled = chatBusy;
+    status.textContent = chatBusy ? chatStatus : '';
+    error.replaceChildren(...chatError);
+  };
+  const date = day();
+  body.append(h('div', { class: 'chat' }, date !== localDate() && h('p', { class: 'muted' }, `Se añadirá a: ${dateLabel(date)}`),
+    examples, log, status, error, form(sendChat, field('Mensaje', input), send),
+    h('p', { class: 'muted' }, 'Se envía a Google lo que escribas, los alimentos de la app, tu objetivo, lo que te queda y las comidas de ese día y el anterior. No se envían tu peso, edad ni fotos. La conversación se borra al cerrar la app.'),
+    clear));
+  drawChat();
 }
 
 const thumb = items => {

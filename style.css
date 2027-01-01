@@ -62,6 +62,11 @@ li + li { border-top: 1px solid var(--line); }
 .remind input[type="time"] { width: auto; min-width: 100px; padding-inline: 8px; }
 .say { padding: 10px 0; }
 
+/* chat */
+.msg { width: fit-content; max-width: 85%; margin: 0 0 10px; padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.me { margin-left: auto; padding-inline: 14px; border-radius: 18px; background: var(--fill); }
+.chat textarea { min-height: 70px; }
+
 /* portadas */
 .pic, .thumb { display: block; background-position: center; background-size: cover; }
 .plain { background-image: var(--plain); }

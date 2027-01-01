@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
   mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
-  labelNames, withLabels, planMeal, editPlan, geminiClassicBody, emptyState } from './core.js';
+  labelNames, withLabels, planMeal, editPlan, geminiClassicBody, emptyState, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
 
@@ -570,4 +571,54 @@ test('cambios guardados en el plan', () => {
   const sections = shoppingList(IDEAS, SHOP, edited, goal, FOODS);
   assert.equal(sections.at(-1).section, 'Otros');
   assert.deepEqual(sections.at(-1).items, [{ label: 'constructor', amount: 40, unit: 'g' }]);
+});
+
+test('chat: alimentos conocidos y estimados', () => {
+  const rice = { name: 'Arroz cocido', grams: 1, kcal100: 130, protein100: 2.7 };
+  const guess = { name: 'Guiso', grams: 200, kcal100: 90, protein100: 5 };
+  assert.deepEqual(matchFoods([{ ...guess, name: 'arroz cocído' }, guess], [rice, { ...rice, kcal100: 999 }]),
+    [{ ...rice, grams: 200 }, { ...guess, estimated: true }]);
+});
+
+test('chat: lo que se envía', () => {
+  const entry = (date, name) => ({ date, meal: 'cena', name, grams: 100, kcal100: 200, protein100: 300 });
+  const prompt = chatPrompt({
+    date: '2027-01-03', today: '2027-01-03', now: 'cena', goal: { kcal: 2000, protein: 100 }, message: 'hola',
+    entries: [entry('2027-01-03', 'DeHoy'), entry('2027-01-02', 'DeAyer'), entry('2027-01-01', 'DeAnteayer')],
+    foods: ['Arroz', 'Pan'], usual: ['Arroz'],
+    history: Array.from({ length: 10 }, (_, i) => ({ who: 'app', text: `turno${i}`, items: [{ name: 'Pan', grams: 30 }] })),
+  });
+  assert.match(prompt, /Queda: 1800 kcal y 0 g/);
+  assert.match(prompt, /cena: DeHoy 100 g/);
+  assert.match(prompt, /DeAyer/);
+  assert.doesNotMatch(prompt, /DeAnteayer|turno1\b/);
+  assert.match(prompt, /turno2 \[propuesta sin registrar: Pan 30 g\]/);
+  assert.match(prompt, /Arroz; Pan/);
+  assert.equal(chatBody(prompt, 'm').store, false);
+  assert.deepEqual(chatBody(prompt, 'm').response_format.schema.required, ['respuesta', 'momento', 'alimentos']);
+  assert.equal(chatClassicBody(prompt).contents[0].parts[0].text, prompt);
+});
+
+test('chat: respuesta', () => {
+  const steps = text => ({ steps: [{ type: 'model_output', content: [{ type: 'text', text }] }] });
+  const classic = text => ({ candidates: [{ content: { parts: [{ text: 'pienso {', thought: true }, { text }] } }] });
+  const food = '{"alimento":"Pan","gramos":50,"kcal":130,"proteina":4}';
+  const ok = parseChat(steps(`{"respuesta":" Vale ","momento":"cena","alimentos":[${food}]}`));
+  assert.deepEqual([ok.text, ok.meal, ok.items[0].kcal100, ok.bad], ['Vale', 'cena', 260, false]);
+  assert.deepEqual(parseChat(classic('```json\n{"respuesta":"Hola","momento":"merienda"}\n```')), { text: 'Hola', meal: null, items: [], bad: false });
+  const bad = parseChat(steps('{"respuesta":"Vale","alimentos":[{"alimento":"Pan","gramos":0,"kcal":1,"proteina":0}]}'));
+  assert.deepEqual([bad.items, bad.bad], [[], true]);
+  for (const text of ['sin json', '{"respuesta":"","alimentos":[]}']) assert.throws(() => parseChat(steps(text)), /incompleta/, text);
+});
+
+test('geminiBody no cambia', () => {
+  assert.equal(createHash('sha256').update(JSON.stringify(geminiBody('QUJD', 'm', ['A']))).digest('hex'),
+    '539d21e9845b0f5a9bb029e1d7b1c406b7bc46c9a7cb4465958c1ad1e210e684');
+});
+
+test('el chat distingue lo ya registrado', () => {
+  const items = [{ name: 'Huevo frito', grams: 92 }];
+  const prompt = saved => chatPrompt({ date: '2027-01-01', today: '2027-01-01', now: 'cena', goal: { kcal: 2000, protein: 130 }, entries: [], foods: [], usual: [], message: 'y una arepa', history: [{ who: 'app', text: 'ok', items, saved }] });
+  assert.match(prompt(true), /\[YA REGISTRADO: Huevo frito 92 g\]/);
+  assert.match(prompt(undefined), /\[propuesta sin registrar: Huevo frito 92 g\]/);
 });
