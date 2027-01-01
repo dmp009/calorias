@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 22;
+export const VERSION = 23;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -520,7 +520,7 @@ export function geminiClassicBody(imageBase64, names = []) {
   return { contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: `${GEMINI_RULES}\n${CLAUDE_PROMPT}${knownText(names)}` }] }] };
 }
 
-// Prueba los modelos en orden; `call(model, classic)` debe lanzar errores con `status`.
+// Prueba los modelos en orden; `call(model, classic)` debe lanzar errores con `status` (0 si se cortó la conexión).
 export async function withFallback(call, wait) {
   const [best, light, middle] = GEMINI_MODELS;
   const details = [];
@@ -530,9 +530,9 @@ export async function withFallback(call, wait) {
     try {
       return await call(model, classic);
     } catch (e) {
-      details.push(`${model}${classic ? ' (API anterior)' : ''}: ${e.status ?? ''} ${e.reason ?? ''}`.trim());
+      details.push(`${model}${classic ? ' (API anterior)' : ''}: ${e.status || ''} ${e.reason ?? ''}`.replace('  ', ' ').trim());
       first ??= e;
-      if (!(e.status >= 500 || e.status === 429 || e.status === 404)) {
+      if (!(e.status >= 500 || [0, 404, 429].includes(e.status))) {
         first = e;
         break;
       }

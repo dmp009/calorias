@@ -777,17 +777,22 @@ function itemEditor(start, onChange = () => {}) {
 const geminiKey = () => { try { return localStorage.getItem(GEMINI_KEY); } catch { return null; } };
 
 async function gemini(path, key, body) {
+  const signal = AbortSignal.timeout(30000);
+  // `status` 0: la conexión se cortó, así que vale la pena probar otra vez.
+  const cut = (message, e) => Object.assign(new Error(message), { status: 0, reason: `conexión cortada (${e.name}: ${e.message})`.slice(0, 160) });
+  const late = () => Object.assign(new Error('Gemini tardó demasiado. Inténtalo de nuevo.'), { status: 504, reason: 'sin respuesta en 30 s' });
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${path}`, {
       method: body ? 'POST' : 'GET',
       headers: { 'x-goog-api-key': key, ...(body && { 'Content-Type': 'application/json' }) },
       body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(30000),
+      signal,
     });
   } catch (e) {
-    if (e.name === 'TimeoutError') throw Object.assign(new Error('Gemini tardó demasiado. Inténtalo de nuevo.'), { status: 504, reason: 'sin respuesta en 30 s' });
-    throw new Error('No pude conectar con Gemini. Revisa la conexión.');
+    if (signal.aborted) throw late();   // no todos los navegadores lo llaman TimeoutError
+    if (!navigator.onLine) throw new Error('No hay conexión a internet.');
+    throw cut('Se cortó la conexión con Gemini. Inténtalo de nuevo o cambia entre wifi y datos.', e);
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -795,8 +800,8 @@ async function gemini(path, key, body) {
   }
   try {
     return await res.json();
-  } catch {
-    throw new Error('La respuesta de Gemini llegó incompleta. Inténtalo de nuevo.');
+  } catch (e) {
+    throw signal.aborted ? late() : cut('La respuesta de Gemini llegó incompleta. Inténtalo de nuevo.', e);
   }
 }
 

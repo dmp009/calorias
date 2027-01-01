@@ -224,7 +224,7 @@ test('reintentos de Gemini', async () => {
     const result = withFallback(async (model, classic) => {
       used.push(classic ? 'clásica' : model);
       const status = statuses[used.length - 1];
-      if (status) throw Object.assign(new Error(`fallo ${status}`), { status, reason: 'motivo' });
+      if (status != null) throw Object.assign(new Error(`fallo ${status}`), { status, reason: 'motivo' });
       return 'ok';
     }, async () => {}).catch(e => [e.message, e.details.length, e.details[0]]);
     return [await result, used];
@@ -235,6 +235,8 @@ test('reintentos de Gemini', async () => {
   assert.deepEqual(await run([429, 404]), ['ok', [a, b, c]]);
   assert.deepEqual(await run([503, 500, 503]), ['ok', [a, b, c, 'clásica']]);
   assert.deepEqual(await run([503, 503, 503, 503]), [['fallo 503', 4, `${a}: 503 motivo`], [a, b, c, 'clásica']]);
+  assert.deepEqual(await run([0]), ['ok', [a, b]]);   // un corte de conexión también prueba el siguiente
+  assert.deepEqual(await run([0, 0, 0, 0]), [['fallo 0', 4, `${a}: motivo`], [a, b, c, 'clásica']]);
   assert.deepEqual(await run([401]), [['fallo 401', 1, `${a}: 401 motivo`], [a]]);
   assert.deepEqual((await run([503, 400]))[0].slice(0, 2), ['fallo 400', 2]);
 });
