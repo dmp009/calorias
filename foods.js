@@ -244,6 +244,7 @@ export const FOODS = [
 {"name":"Totopos de maíz salados","aliases":["nachos","chips de tortilla"],"kcal100":472,"protein100":7.1,"carbs100":67.8,"fat100":20.7,"portions":[{"label":"bolsa","grams":213.0}]},
 {"name":"Galleta de maíz (Lidl Sondey)","aliases":["tortita de maíz","galleta de maíz soplado","galletas de arroz","galette de maïs"],"kcal100":383,"protein100":7,"carbs100":85,"fat100":1.4,"portions":[{"label":"unidad","grams":6.9}],"label":true},
 {"name":"Queso emmental","aliases":["emmenthal","queso suizo"],"kcal100":393,"protein100":27.0,"carbs100":1.44,"fat100":31.0,"portions":[{"label":"loncha","grams":28.0},{"label":"taza rallado","grams":108.0}]},
+{"name":"Queso emmental rallado (Lidl)","aliases":["emmenthal","queso rallado","chêne d'argent"],"kcal100":385,"protein100":28,"carbs100":3,"fat100":29,"portions":[{"label":"taza","grams":108}],"label":true},
 {"name":"Pesto (Barilla)","aliases":["salsa pesto"],"kcal100":492,"protein100":4.7,"carbs100":11,"fat100":47,"portions":[{"label":"cucharada","grams":15}],"label":true},
 {"name":"Salsa César","aliases":["aderezo césar","caesar"],"kcal100":542,"protein100":2.17,"carbs100":3.3,"fat100":57.8,"portions":[{"label":"cucharada","grams":14.7}]},
 {"name":"Salsa César (Heinz)","aliases":["aderezo césar","caesar"],"kcal100":444,"protein100":1.6,"carbs100":8,"fat100":45,"portions":[{"label":"cucharada","grams":15}],"label":true},

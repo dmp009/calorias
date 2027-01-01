@@ -243,6 +243,7 @@
 {"fdcId": 167558, "usda": "Snacks, tortilla chips, plain, white corn, salted", "name": "Totopos de maíz salados", "aliases": ["nachos", "chips de tortilla"], "portions": [["bolsa", "bag"]]},
 {"label": {"kcal": 383, "protein": 7, "carbs": 85, "fat": 1.4}, "name": "Galleta de maíz (Lidl Sondey)", "aliases": ["tortita de maíz", "galleta de maíz soplado", "galletas de arroz", "galette de maïs"], "portions": [["unidad", 6.9]]},
 {"fdcId": 171251, "usda": "Cheese, swiss", "name": "Queso emmental", "aliases": ["emmenthal", "queso suizo"], "portions": [["loncha", "slice (1 oz)"], ["taza rallado", "cup, shredded"]]},
+{"label": {"kcal": 385, "protein": 28, "carbs": 3, "fat": 29}, "name": "Queso emmental rallado (Lidl)", "aliases": ["emmenthal", "queso rallado", "chêne d'argent"], "portions": [["taza", 108]]},
 {"label": {"kcal": 492, "protein": 4.7, "carbs": 11, "fat": 47}, "name": "Pesto (Barilla)", "aliases": ["salsa pesto"], "portions": [["cucharada", 15]]},
 {"fdcId": 169055, "usda": "Salad dressing, caesar dressing, regular", "name": "Salsa César", "aliases": ["aderezo césar", "caesar"], "portions": [["cucharada", "tbsp"]]},
 {"label": {"kcal": 444, "protein": 1.6, "carbs": 8, "fat": 45}, "name": "Salsa César (Heinz)", "aliases": ["aderezo césar", "caesar"], "portions": [["cucharada", 15]]},
