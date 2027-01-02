@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 24;
+export const VERSION = 25;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -249,11 +249,17 @@ function isProfile(p) {
     (p.goal === undefined || (isStr(p.goal) && Object.hasOwn(GOALS, p.goal)));
 }
 
+const isPer100 = x => x === undefined || (isNum(x) && x <= 100);
+const isFood = f => isStr(f.id) && isStr(f.name) && f.name.trim() !== '' && isNum(f.kcal100) && f.kcal100 <= 902 &&
+  isNum(f.protein100) && f.protein100 <= 100 && isPer100(f.carbs100) && isPer100(f.fat100) &&
+  Array.isArray(f.aliases) && f.aliases.every(isStr) && list(f.portions, p => isStr(p.label) && isNum(p.grams) && p.grams > 0);
+
 export function validState(x) {
   return isObj(x) && x.version === 1 && (x.profile === null || isProfile(x.profile)) &&
     list(x.entries, e => isStr(e.id) && isDate(e.date) && MEALS.includes(e.meal) && isItem(e)) &&
     list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
     list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0) &&
+    (x.foods === undefined || list(x.foods, isFood)) &&
     (x.reminders === undefined || isTimes(x.reminders)) &&
     (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m])) && isEdits(d.edits)) && x.plan.length === 7));
 }
@@ -288,7 +294,7 @@ export function save(storage, state) {
 
 export const STORAGE_KEY = KEY;
 
-const plain = s => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+export const plain = s => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
 // Leche con lactosa según el nombre: primero se quita lo que se llama "leche" pero no avisa.
 const NO_MILK = new RegExp([
@@ -319,14 +325,48 @@ export function searchFoods(foods, q) {
     .map(x => x.food);
 }
 
+// Los alimentos propios van primero y tapan al de la lista básica que se llame igual.
+export function allFoods(own = [], base) {
+  const names = new Set(own.map(f => plain(f.name)));
+  return [...own, ...base.filter(f => !names.has(plain(f.name)))];
+}
+
+// Alimento propio (sin id) a partir de las cifras de `per` gramos; lo opcional que falte llega sin valor.
+export function makeFood({ name, per, kcal, protein, carbs, fat, portion }) {
+  const title = String(name ?? '').trim();
+  if (!title || title.length > 80) return { error: 'Escribe un nombre de hasta 80 letras.' };
+  if (!(isNum(per) && per > 0)) return { error: 'Escribe a cuántos gramos o ml corresponden las cifras.' };
+  if (!isNum(kcal) || !isNum(protein)) return { error: 'Completa las calorías y la proteína.' };
+  if ([carbs, fat].some(v => v != null && !isNum(v))) return { error: 'Revisa carbohidratos y grasa: déjalos vacíos o escribe gramos válidos.' };
+  if (portion != null && !(isNum(portion) && portion > 0)) return { error: 'Revisa el peso de la porción: déjalo vacío o escribe más de 0.' };
+  const per100 = v => v * 100 / per;
+  const macros = [protein, carbs, fat].map(v => per100(v ?? 0));
+  if (per100(kcal) > 902 || macros.some(v => v > 100) || macros[0] + macros[1] + macros[2] > 105) {
+    return { error: 'Revisa las cifras: no son posibles para esa cantidad.' };
+  }
+  return { food: {
+    name: title, aliases: [], kcal100: per100(kcal), protein100: per100(protein),
+    ...(carbs != null && { carbs100: per100(carbs) }), ...(fat != null && { fat100: per100(fat) }),
+    portions: portion == null ? [] : [{ label: '1 porción', grams: portion }], label: true,
+  } };
+}
+
+// Solo para avisar: la fibra, el alcohol y los polialcoholes explican a veces la diferencia.
+export function oddFood({ kcal100, protein100, carbs100, fat100 }) {
+  if (carbs100 === undefined || fat100 === undefined) return false;
+  const expected = 4 * protein100 + 4 * carbs100 + 9 * fat100;
+  const diff = Math.abs(kcal100 - expected);
+  return diff > 40 && diff > 0.25 * expected;
+}
+
 // Los campos de un alimento que se guardan; carbohidratos y grasa solo si hay dato.
 export const pickItem = ({ name, grams, kcal100, protein100, carbs100, fat100 }) => ({
   name, grams, kcal100, protein100,
   ...(carbs100 !== undefined && { carbs100 }), ...(fat100 !== undefined && { fat100 }),
 });
 
-// Productos registrados por su etiqueta; lo que se pesa en crudo no sirve para una foto del plato.
-export const labelNames = foods => foods.filter(f => f.label && !f.name.includes('crud')).map(f => f.name);
+// Productos registrados por su etiqueta; lo que se pesa en crudo de la lista básica no sirve para una foto del plato.
+export const labelNames = foods => foods.filter(f => f.label && (f.id || !f.name.includes('crud'))).map(f => f.name);
 
 export const withLabels = (items, foods) => items.map(item => {
   const known = foods.find(f => f.label && plain(f.name) === plain(item.name));
@@ -448,6 +488,53 @@ export function parseGemini(response) {
   if (!text) throw new Error('Gemini no devolvió ningún resultado. Prueba con otra foto.');
   if (/"alimentos"\s*:\s*\[\s*\]|^[^[{]*\[\s*\][^\]}]*$/.test(text)) throw new Error('No reconozco comida en la foto. Prueba con más luz o más cerca.');
   return parseClaude(text);
+}
+
+/* ---------- etiqueta nutricional ---------- */
+
+const LABEL_RULES = `Lee la tabla nutricional de la foto.
+- La etiqueta puede estar en cualquier idioma.
+- Copia las cifras tal cual, sin estimar nada; pon null en lo que no aparezca.
+- Usa la columna de 100 g o 100 ml si existe y, si no, la de la porción, con su peso. Pon en «base_gramos» los gramos o ml de esa columna; si no hay tabla legible, pon 0.
+- Usa el producto tal como se vende, no preparado.
+- Escribe en «nombre» el nombre en español, con la marca si se ve.
+- Da «kcal» y «kj» por separado.
+- En «porcion_gramos» pon el peso de una porción si la etiqueta lo indica.`;
+
+const NUMBER = { type: ['number', 'null'] };
+
+export function labelBody(imageBase64, model) {
+  return {
+    model,
+    store: false,
+    input: [
+      { type: 'image', data: imageBase64, mime_type: 'image/jpeg' },
+      { type: 'text', text: LABEL_RULES },
+    ],
+    response_format: jsonFormat({ nombre: { type: 'string' }, base_gramos: { type: 'number' }, kcal: NUMBER, kj: NUMBER,
+      proteina: NUMBER, carbohidratos: NUMBER, grasa: NUMBER, porcion_gramos: NUMBER }),
+  };
+}
+
+export const labelClassicBody = imageBase64 => ({ contents: [{ parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } },
+  { text: `${LABEL_RULES}\nResponde solo con JSON, sin más texto, con este formato:\n{"nombre":"…","base_gramos":100,"kcal":0,"kj":0,"proteina":0,"carbohidratos":0,"grasa":0,"porcion_gramos":null}` }] }] });
+
+// Valores para el formulario, referidos a `per` gramos: todavía no van por 100 g.
+export function parseLabel(response) {
+  const raw = geminiText(response);
+  let data;
+  try { data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); } catch { /* se avisa abajo */ }
+  if (!(isNum(data?.base_gramos) && data.base_gramos > 0)) {
+    throw new Error('No pude leer la tabla nutricional. Acércate más, con luz y sin reflejos, o escríbela a mano.');
+  }
+  const num = v => isNum(v) ? v : undefined;
+  return {
+    name: typeof data.nombre === 'string' ? data.nombre.trim().slice(0, 80) : '',
+    per: data.base_gramos,
+    kcal: num(data.kcal) ?? (isNum(data.kj) ? data.kj / 4.184 : undefined),
+    protein: num(data.proteina), carbs: num(data.carbohidratos), fat: num(data.grasa),
+    portion: data.porcion_gramos > 0 ? num(data.porcion_gramos) : undefined,
+  };
 }
 
 /* ---------- chat ---------- */

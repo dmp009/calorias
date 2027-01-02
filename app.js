@@ -3,6 +3,7 @@ import {
   searchFoods, fromOFF, CLAUDE_PROMPT, parseClaude, GEMINI_MODELS, geminiBody, parseGemini, geminiError, withFallback, geminiClassicBody, geminiReason, VERSION,
   pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
   labelNames, withLabels, planMeal, editPlan, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat,
+  plain, allFoods, makeFood, oddFood, labelBody, labelClassicBody, parseLabel,
 } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
@@ -65,6 +66,7 @@ let urls = [];   // [url, elemento] de fotos propias, para liberarlas
 let shownKcal = 0, countFrame;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const day = () => selectedDay ?? localDate();
+const foods = () => allFoods(state.foods, FOODS);   // los propios y la lista básica
 
 /* ---------- utilidades de pantalla: todo texto entra como nodo de texto ---------- */
 
@@ -564,7 +566,7 @@ function viewAdd() {
   const add = item => addEntries([item], meal.value);
   const modes = {
     foto: ['Foto', () => addPhoto(body, meal)],
-    buscar: ['Buscar', () => addSearch(body, add)],
+    buscar: ['Buscar', () => addSearch(body, add, undefined, true)],
     mano: ['A mano', () => addManual(body, add)],
   };
   const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Forma de añadir' });
@@ -604,15 +606,43 @@ function foodPanel(food, onAdd) {
   field('Medida', unit), field('Cantidad', amount), preview, h('button', { type: 'submit', class: 'primary' }, 'Añadir'));
 }
 
-// Con `onChoose`, tocar un alimento lo elige sin pedir cantidad.
-function addSearch(body, onAdd, onChoose) {
+// Con `onChoose`, tocar un alimento lo elige sin pedir cantidad. Con `manage`, los propios se crean, editan y borran.
+function addSearch(body, onAdd, onChoose, manage) {
   const q = h('input', { type: 'search', autocomplete: 'off', enterkeyhint: 'search', placeholder: 'Ej. arroz, pollo, palta' });
   const panel = h('section', { class: 'card', hidden: true });
   const local = h('ul');
   const packed = h('div');
+  // El formulario ocupa el sitio del buscador; al salir, vuelve con la cantidad del alimento abierta.
+  const edit = (food, typed) => {
+    const back = saved => {
+      body.replaceChildren();
+      const open = addSearch(body, onAdd, onChoose, manage);
+      if (!saved) return body.querySelector('input[type=search]').focus();
+      open(saved);
+      const title = body.querySelector('h2[tabindex]');
+      title.focus();
+    };
+    body.replaceChildren();
+    foodForm(body, food, typed, back);
+  };
+  const remove = food => {
+    const index = state.foods.findIndex(f => f.id === food.id);
+    if (index < 0 || !commit(s => s.foods.splice(index, 1))) return;
+    show('anadir');
+    view.querySelector('input[type=search]')?.focus();
+    toast('Alimento borrado.', { label: 'Deshacer', run: () => { if (commit(s => s.foods.splice(index, 0, food))) show(current); } });
+  };
+  const newFood = typed => button('Nuevo alimento', () => edit(undefined, typed));
   const pick = onChoose ?? (food => {
     panel.hidden = false;
-    panel.replaceChildren(foodPanel(food, onAdd));
+    const amount = foodPanel(food, onAdd);
+    panel.replaceChildren(amount);
+    if (manage && food.id) {
+      amount.querySelector('h2').setAttribute('tabindex', '-1');
+      panel.append(h('p'), h('div', { class: 'row' },
+        button('Editar', () => edit(food), { class: 'grow', 'aria-label': `Editar ${food.name}` }),
+        button('Borrar', () => remove(food), { class: 'grow', 'aria-label': `Borrar ${food.name}` })));
+    }
     panel.scrollIntoView({ block: 'nearest' });
   });
   const rows = foods => foods.map(f => h('li', {},
@@ -623,12 +653,23 @@ function addSearch(body, onAdd, onChoose) {
     ul.replaceChildren(...lis);
   };
 
+  let mine = '';
+  if (manage) {
+    const ul = h('ul');
+    fill(ul, state.foods ?? []);
+    mine = card(h('h2', {}, 'Mis alimentos'), ul.children.length ? ul : h('p', { class: 'muted' }, 'Guarda aquí tus productos con las cifras de su etiqueta.'), newFood());
+  }
+
   q.addEventListener('input', () => {
-    const found = searchFoods(FOODS, q.value);
+    const found = searchFoods(foods(), q.value);
+    if (mine) mine.hidden = !!q.value.trim();
     panel.hidden = true;
     packed.replaceChildren();
     fill(local, found);
-    if (q.value.trim() && !found.length) local.append(h('li', { class: 'muted' }, 'Sin resultados en la lista básica. Prueba con envasados o escríbelo a mano.'));
+    if (q.value.trim() && !found.length) {
+      local.append(h('li', { class: 'muted' }, 'Sin resultados en la lista básica. Prueba con envasados o escríbelo a mano.'),
+        manage ? h('li', {}, newFood(q.value.trim().slice(0, 80))) : '');
+    }
   });
 
   const searchPacked = async () => {
@@ -652,7 +693,94 @@ function addSearch(body, onAdd, onChoose) {
   };
 
   body.append(form(searchPacked, field('Alimento', q), h('button', { type: 'submit' }, 'Buscar envasados')),
-    panel, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL), USDA FoodData Central y etiquetas de productos.'));
+    h('p'), panel, mine, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL), USDA FoodData Central y etiquetas de productos.'));
+  return pick;
+}
+
+// Crear o editar un alimento propio. `done(guardado)` vuelve al buscador; sin argumento si se cancela.
+function foodForm(body, food, typed = '', done) {
+  const shown = v => v === undefined ? '' : String(Math.round(v * 100) / 100).replace('.', ',');
+  const name = h('input', { type: 'text', maxlength: 80, value: food?.name ?? typed });
+  const inputs = {
+    per: numberInput('100'), kcal: numberInput(shown(food?.kcal100)), protein: numberInput(shown(food?.protein100)),
+    carbs: numberInput(shown(food?.carbs100)), fat: numberInput(shown(food?.fat100)), portion: numberInput(shown(food?.portions[0]?.grams)),
+  };
+  const warning = h('p', { class: 'warn', role: 'alert' });
+  const save = h('button', { type: 'submit', class: 'primary' }, 'Guardar');
+  let accepted;   // cifras raras que ya se avisaron: el segundo toque las guarda
+  const el = form(() => {
+    const values = { name: name.value };
+    for (const [key, input] of Object.entries(inputs)) values[key] = input.value.trim() ? parseNum(input.value) ?? NaN : undefined;
+    const { food: made, error } = makeFood(values);
+    if (error) return toast(error);
+    if ((state.foods ?? []).some(f => f.id !== food?.id && plain(f.name) === plain(made.name))) return toast('Ya tienes un alimento con ese nombre. Escribe otro.');
+    if (oddFood(made) && accepted !== JSON.stringify(made)) {
+      accepted = JSON.stringify(made);
+      warning.textContent = 'Las calorías no cuadran con la proteína, los carbohidratos y la grasa. Revísalas o guarda igualmente.';
+      save.textContent = 'Guardar igualmente';
+      return;
+    }
+    const saved = { id: food?.id ?? newId(), ...made };
+    if (!commit(s => {
+      s.foods ??= [];
+      const at = s.foods.findIndex(f => f.id === saved.id);
+      if (at < 0) s.foods.push(saved);
+      else s.foods[at] = saved;
+    })) return;
+    toast('Alimento guardado.');
+    done(saved);
+  }, field('Nombre', name), field('Cifras por cada (g o ml)', inputs.per), field('Calorías (kcal)', inputs.kcal),
+  field('Proteína (g)', inputs.protein), field('Carbohidratos (g, opcional)', inputs.carbs), field('Grasa (g, opcional)', inputs.fat),
+  field('Peso de una porción (g o ml, opcional)', inputs.portion), warning, h('div', { class: 'row' }, save, button('Cancelar', () => done(food))));
+  el.addEventListener('input', () => { warning.textContent = ''; save.textContent = 'Guardar'; accepted = undefined; });
+
+  let autoName;   // el nombre puesto por una foto se puede cambiar por el de otra; el escrito a mano, no
+  const fill = label => {
+    if (!name.value.trim() || name.value === autoName) name.value = autoName = label.name;
+    for (const [key, input] of Object.entries(inputs)) {
+      // Las cifras se cambian todas juntas, para no mezclar bases; el peso de la porción no depende de ellas.
+      if (key !== 'portion' || label.portion) input.value = shown(label[key]);
+    }
+    el.dispatchEvent(new Event('input'));
+  };
+
+  const title = h('h2', { tabindex: '-1' }, food ? 'Editar alimento' : 'Nuevo alimento');
+  body.append(card(title, labelPhoto(el, fill), el));
+  title.focus();
+}
+
+// Foto de la etiqueta: rellena el formulario para revisarlo, sin guardar nada.
+function labelPhoto(formEl, fill) {
+  const key = geminiKey();
+  if (!key) {
+    return h('div', {}, h('p', { class: 'muted' }, 'Con una clave de Gemini puedes rellenarlo con una foto de la etiqueta.'),
+      h('p', {}, button('Configurar en Ajustes', () => show('ajustes'))));
+  }
+  const buttons = [];
+  const result = h('div');
+  const analyze = async getImage => {
+    buttons.forEach(b => { b.disabled = true; });
+    const status = h('p', { role: 'status' }, 'Leyendo la etiqueta…');
+    result.replaceChildren(status);
+    let image;
+    try {
+      image = await getImage();
+      const reply = await askPhoto(key, model => labelBody(image, model), () => labelClassicBody(image), status);
+      if (!formEl.isConnected) return;   // ya se cerró el formulario o se cambió de pantalla
+      fill(parseLabel(reply));
+      result.replaceChildren(h('p', { role: 'status' }, 'Comprueba las cifras con la etiqueta.'));
+    } catch (e) {
+      if (!formEl.isConnected) return;
+      result.replaceChildren(h('p', { role: 'alert' }, e.message),
+        e.details ? h('p', { class: 'muted' }, `Detalle (versión ${VERSION}): ${e.details.join(' · ')}`) : '',
+        image ? h('p', {}, button('Reintentar con la misma foto', () => analyze(() => image))) : '');
+    }
+    buttons.forEach(b => { b.disabled = false; });
+  };
+  return h('div', {}, h('div', { class: 'row' },
+    photoPicker(buttons, 'Foto de la etiqueta', { capture: 'environment' }, 'primary grow', file => analyze(() => photoToJpeg(file))),
+    photoPicker(buttons, 'Elegir imagen', {}, 'grow', file => analyze(() => photoToJpeg(file)))),
+  h('p', { class: 'muted' }, 'La foto de la etiqueta se envía a Google para leerla. La app no la guarda.'), result);
 }
 
 function addManual(body, onItem, startGrams) {
@@ -815,6 +943,28 @@ async function photoToJpeg(file) {
   return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
 }
 
+// Llamada con una foto, probando otros modelos si falla; `body(model)` y `classic(model)` arman la petición.
+const askPhoto = (key, body, classic, status) => withFallback((model, old) => old
+  ? gemini(`models/${model}:generateContent`, key, classic(model))
+  : gemini('interactions', key, body(model)),
+ms => {
+  status.textContent = 'Gemini está ocupado. Reintentando…';
+  return new Promise(r => setTimeout(r, ms));
+});
+
+// Botón que abre la cámara o la galería; `buttons` junta los que se bloquean mientras se analiza.
+function photoPicker(buttons, label, attrs, cls, onFile) {
+  const input = h('input', { type: 'file', accept: 'image/*', hidden: true, ...attrs });
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    input.value = '';
+    if (file) onFile(file);
+  });
+  const b = button(label, () => input.click(), { class: cls });
+  buttons.push(b);
+  return [b, input];
+}
+
 function directPhoto(review, result) {
   const key = geminiKey();
   if (!key) {
@@ -831,18 +981,11 @@ function directPhoto(review, result) {
     shot.onerror = () => { shot.hidden = true; };
     shot.src = track(file, shot);
     let image, used;
-    const names = labelNames(FOODS);
+    const names = labelNames(foods());
     try {
       image = await getImage();
-      const reply = await withFallback((model, classic) => {
-        used = model;
-        return classic
-          ? gemini(`models/${model}:generateContent`, key, geminiClassicBody(image, names))
-          : gemini('interactions', key, geminiBody(image, model, names));
-      }, ms => {
-        status.textContent = 'Gemini está ocupado. Reintentando…';
-        return new Promise(r => setTimeout(r, ms));
-      });
+      const reply = await askPhoto(key, model => geminiBody(image, used = model, names),
+        model => { used = model; return geminiClassicBody(image, names); }, status);
       review(parseGemini(reply), used, file);
     } catch (e) {
       result.replaceChildren(shot, h('p', { role: 'alert' }, e.message),
@@ -852,17 +995,7 @@ function directPhoto(review, result) {
     }
     buttons.forEach(b => { b.disabled = false; });
   };
-  const picker = (label, attrs, cls) => {
-    const input = h('input', { type: 'file', accept: 'image/*', hidden: true, ...attrs });
-    input.addEventListener('change', () => {
-      const file = input.files[0];
-      input.value = '';
-      if (file) analyze(() => photoToJpeg(file), file);
-    });
-    const b = button(label, () => input.click(), { class: cls });
-    buttons.push(b);
-    return [b, input];
-  };
+  const picker = (label, attrs, cls) => photoPicker(buttons, label, attrs, cls, file => analyze(() => photoToJpeg(file), file));
   return card(h('div', { class: 'row' }, picker('Hacer foto', { capture: 'environment' }, 'primary grow'), picker('Elegir imagen', {}, 'grow')),
     h('p', { class: 'muted' }, 'La foto y los nombres de tus productos se envían a Google para analizarla. Encuadra solo la comida.'));
 }
@@ -889,7 +1022,7 @@ function addPhoto(body, meal) {
     }
   };
   const review = (items, model, file) => {
-    const editor = itemEditor(withLabels(items, FOODS));
+    const editor = itemEditor(withLabels(items, foods()));
     const shot = file && h('img', { class: 'shot', alt: 'Foto elegida' });
     if (shot) shot.src = track(file, shot);
     result.replaceChildren(...[shot, card(h('h2', {}, 'Estimación: revisa los alimentos'), model ? h('p', { class: 'muted' }, `Analizado con ${model}`) : '', form(() => {
@@ -994,10 +1127,10 @@ async function sendChat() {
   const date = day();
   const prompt = chatPrompt({
     date, today: localDate(), now: defaultMeal(), goal: goal(), entries: state.entries, message,
-    foods: FOODS.map(f => f.name), usual: [...new Set([...Object.keys(SHOP), ...labelNames(FOODS)])],
+    foods: foods().map(f => f.name), usual: [...new Set([...Object.keys(SHOP), ...labelNames(foods())])],
     history: chat.map(m => ({ who: m.who, text: m.text, items: m.items?.().filter(i => i.grams > 0), saved: m.saved })),
   });
-  const known = [...FOODS, ...state.entries.filter(e => e.date === date || e.date === addDays(date, -1))];
+  const known = [...foods(), ...state.entries.filter(e => e.date === date || e.date === addDays(date, -1))];
   const mine = { who: 'yo', text: message, el: h('p', { class: 'msg me' }, message) };
   chat.push(mine);
   chatText = '';
@@ -1621,7 +1754,7 @@ function importControl() {
     try { data = JSON.parse(await file.text()); } catch { data = null; }
     if (!validState(data)) return toast('Ese archivo no es una copia válida. No se ha cambiado nada.');
     const now = state ? `tus ${state.entries.length} registros de comida y ${state.weights.length} pesos actuales` : 'los datos dañados';
-    if (!confirm(`Se sustituirán ${now} por ${data.entries.length} registros y ${data.weights.length} pesos de la copia. ¿Continuar?`)) return;
+    if (!confirm(`Se sustituirán ${now} por ${data.entries.length} registros y ${data.weights.length} pesos de la copia.${state.foods?.length ? ` También «Mis alimentos»: tienes ${state.foods.length} y la copia trae ${data.foods?.length ?? 0}.` : ''} ¿Continuar?`)) return;
     if (!save(localStorage, data)) return toast('No se pudo guardar la copia. No se ha cambiado nada.');
     state = data;
     show('hoy');

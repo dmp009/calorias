@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { parseNum, localDate, target, totals, trend, advice, validState, load, save,
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
   mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
-  labelNames, withLabels, planMeal, editPlan, geminiClassicBody, emptyState, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat } from './core.js';
+  labelNames, withLabels, planMeal, editPlan, geminiClassicBody, emptyState, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat,
+  allFoods, makeFood, oddFood, labelBody, labelClassicBody, parseLabel } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
 
@@ -629,4 +630,76 @@ test('el chat distingue lo ya registrado', () => {
   const prompt = saved => chatPrompt({ date: '2027-01-01', today: '2027-01-01', now: 'cena', goal: { kcal: 2000, protein: 130 }, entries: [], foods: [], usual: [], message: 'y una arepa', history: [{ who: 'app', text: 'ok', items, saved }] });
   assert.match(prompt(true), /\[YA REGISTRADO: Huevo frito 92 g\]/);
   assert.match(prompt(undefined), /\[propuesta sin registrar: Huevo frito 92 g\]/);
+});
+
+const labelReply = data => ({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(data) }] }] });
+const LABEL = { nombre: 'Yogur (Marca)', base_gramos: 100, kcal: 60, kj: 251, proteina: 10, carbohidratos: 4, grasa: 0.2, porcion_gramos: 125 };
+
+test('etiqueta: europea, de EE. UU. y solo kJ', () => {
+  const eu = parseLabel(labelReply(LABEL));
+  assert.deepEqual(eu, { name: 'Yogur (Marca)', per: 100, kcal: 60, protein: 10, carbs: 4, fat: 0.2, portion: 125 });
+  assert.deepEqual(makeFood(eu).food, { name: 'Yogur (Marca)', aliases: [], kcal100: 60, protein100: 10, carbs100: 4, fat100: 0.2,
+    portions: [{ label: '1 porción', grams: 125 }], label: true });
+  const us = parseLabel(labelReply({ ...LABEL, base_gramos: 30, kcal: 120, kj: null, proteina: 3, carbohidratos: 15, grasa: 6, porcion_gramos: 30 }));
+  assert.equal(us.per, 30);
+  assert.equal(makeFood(us).food.kcal100, 400);
+  assert.equal(makeFood(us).food.protein100, 10);
+  assert.equal(Math.round(parseLabel(labelReply({ ...LABEL, kcal: null, kj: 418.4 })).kcal), 100);
+});
+
+test('etiqueta: cifras ausentes o sin tabla', () => {
+  const part = parseLabel(labelReply({ ...LABEL, kcal: null, kj: null, carbohidratos: null, grasa: null, porcion_gramos: null }));
+  assert.deepEqual([part.kcal, part.carbs, part.fat, part.portion], [undefined, undefined, undefined, undefined]);
+  assert.match(makeFood(part).error, /calorías/i);
+  const food = makeFood({ ...part, kcal: 60 }).food;
+  assert.deepEqual(food.portions, []);
+  assert.ok(!('carbs100' in food) && !('fat100' in food));
+  for (const reply of [labelReply({ ...LABEL, base_gramos: 0 }), {}, { steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"nombre":' }] }] }]) {
+    assert.throws(() => parseLabel(reply), /No pude leer la tabla nutricional/);
+  }
+});
+
+test('alimento propio: cifras imposibles', () => {
+  const ok = { name: 'X', per: 100, kcal: 100, protein: 10 };
+  assert.ok(makeFood(ok).food);
+  for (const bad of [{ name: ' ' }, { name: 'a'.repeat(81) }, { per: 0 }, { per: undefined }, { kcal: undefined }, { protein: null },
+    { kcal: 903 }, { protein: 101 }, { carbs: 101 }, { fat: NaN }, { protein: 40, carbs: 40, fat: 30 }, { portion: 0 }, { portion: NaN }, { per: 30, kcal: 300 }]) {
+    assert.ok(makeFood({ ...ok, ...bad }).error, JSON.stringify(bad));
+  }
+  assert.ok(!oddFood({ kcal100: 100, protein100: 10 }));
+  assert.ok(!oddFood({ kcal100: 60, protein100: 10, carbs100: 4, fat100: 0.2 }));
+  assert.ok(oddFood({ kcal100: 300, protein100: 10, carbs100: 4, fat100: 0.2 }));
+  assert.ok(!oddFood({ kcal100: 30, protein100: 0, carbs100: 0, fat100: 0 }));
+});
+
+test('etiqueta: lo que se envía a Gemini', () => {
+  const body = labelBody('QUJD', 'm');
+  assert.equal(body.store, false);
+  assert.equal(body.input[0].data, 'QUJD');
+  assert.deepEqual(body.response_format.schema.required, ['nombre', 'base_gramos', 'kcal', 'kj', 'proteina', 'carbohidratos', 'grasa', 'porcion_gramos']);
+  assert.equal(labelClassicBody('QUJD').contents[0].parts[0].inlineData.data, 'QUJD');
+});
+
+test('alimentos propios: estado y búsqueda', () => {
+  const own = { id: 'a', ...makeFood({ name: 'Arroz blanco cocido', per: 100, kcal: 140, protein: 3 }).food };
+  const old = emptyState();
+  assert.ok(validState(old) && validState({ ...old, foods: [] }) && validState({ ...old, foods: [own] }));
+  for (const foods of [null, {}, [null], [{ ...own, id: 1 }], [{ ...own, name: ' ' }], [{ ...own, kcal100: 903 }], [{ ...own, protein100: 101 }],
+    [{ ...own, fat100: -1 }], [{ ...own, aliases: [1] }], [{ ...own, aliases: undefined }], [{ ...own, portions: [{ label: 'x', grams: 0 }] }], [{ ...own, portions: undefined }]]) {
+    assert.ok(!validState({ ...old, foods }), JSON.stringify(foods));
+  }
+  const base = [{ name: 'ARROZ blanco cocído', aliases: [], kcal100: 130, protein100: 2 }, { name: 'Pan', aliases: [], kcal100: 250, protein100: 9 }];
+  const all = allFoods([own], base);
+  assert.deepEqual(all, [own, base[1]]);
+  assert.deepEqual(allFoods(undefined, base), base);
+  assert.deepEqual(searchFoods(all, 'arroz'), [own]);
+  assert.deepEqual(labelNames(all), ['Arroz blanco cocido']);
+  const item = { name: 'arroz blanco cocido', grams: 50, kcal100: 1, protein100: 1 };
+  const got = { name: own.name, grams: 50, kcal100: 140, protein100: 3 };
+  assert.deepEqual(withLabels([item], all), [got]);
+  assert.deepEqual(matchFoods([item], all), [got]);
+});
+
+test('labelNames incluye los propios aunque se llamen «crudo»', () => {
+  assert.deepEqual(labelNames([{ id: 'a', name: 'Jamón crudo', label: true }, { name: 'Pollo, peso crudo', label: true }]), ['Jamón crudo']);
 });
