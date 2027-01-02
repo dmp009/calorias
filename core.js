@@ -1,5 +1,5 @@
 // Igual que CACHE en sw.js.
-export const VERSION = 25;
+export const VERSION = 26;
 
 const KEY = 'calorias.v1';
 export const MEALS = ['desayuno', 'almuerzo', 'cena', 'snack'];
@@ -197,6 +197,39 @@ export function shoppingList(ideas, shop, plan, goal, foods) {
   })).filter(s => s.items.length);
 }
 
+// Lo registrado en los 60 días hasta `date`, uno por nombre y con las cifras de la última vez.
+export function recentItems(entries, date, max = 8) {
+  const from = addDays(date, -59);
+  const byName = new Map();
+  // Invertida antes de ordenar: a igual fecha gana el último de la lista.
+  for (const e of entries.filter(e => e.date >= from && e.date <= date).reverse().sort((a, b) => b.date.localeCompare(a.date))) {
+    if (!byName.has(plain(e.name))) byName.set(plain(e.name), pickItem(e));
+  }
+  return [...byName.values()].slice(0, max);
+}
+
+// La vez anterior más cercana a `date` con esa comida, hasta 14 días atrás.
+export function lastMeal(entries, meal, date) {
+  for (let n = 1; n <= 14; n++) {
+    const day = addDays(date, -n);
+    const items = entries.filter(e => e.date === day && e.meal === meal);
+    if (items.length) return { date: day, items: items.map(pickItem) };
+  }
+  return null;
+}
+
+// En cm: límites aceptados al escribirlas.
+export const MEASURES = { cintura: [40, 200], cadera: [50, 200], brazo: [15, 70] };
+
+// Cambio entre la primera y la última medida de los últimos 90 días.
+export function measureTrend(measures = [], key, today) {
+  const from = addDays(today, -89);
+  const points = measures.filter(m => m[key] !== undefined && m.date >= from && m.date <= today).sort((a, b) => a.date.localeCompare(b.date));
+  const a = points[0], b = points.at(-1);
+  if (!a || a.date === b.date) return null;
+  return { first: a[key], last: b[key], diff: b[key] - a[key], days: Math.round((Date.parse(b.date) - Date.parse(a.date)) / 864e5) };
+}
+
 // Compara la media de los últimos 7 días con la de los 7 anteriores.
 export function trend(weights, today) {
   const mean = (from, to) => {
@@ -254,11 +287,15 @@ const isFood = f => isStr(f.id) && isStr(f.name) && f.name.trim() !== '' && isNu
   isNum(f.protein100) && f.protein100 <= 100 && isPer100(f.carbs100) && isPer100(f.fat100) &&
   Array.isArray(f.aliases) && f.aliases.every(isStr) && list(f.portions, p => isStr(p.label) && isNum(p.grams) && p.grams > 0);
 
+const isMeasure = m => isDate(m.date) && Object.keys(MEASURES).some(k => m[k] !== undefined) &&
+  Object.keys(MEASURES).every(k => m[k] === undefined || (isNum(m[k]) && m[k] > 0));
+
 export function validState(x) {
   return isObj(x) && x.version === 1 && (x.profile === null || isProfile(x.profile)) &&
     list(x.entries, e => isStr(e.id) && isDate(e.date) && MEALS.includes(e.meal) && isItem(e)) &&
     list(x.meals, m => isStr(m.id) && isStr(m.name) && list(m.items, isItem)) &&
     list(x.weights, w => isDate(w.date) && isNum(w.kg) && w.kg > 0) &&
+    (x.measures === undefined || list(x.measures, isMeasure)) &&
     (x.foods === undefined || list(x.foods, isFood)) &&
     (x.reminders === undefined || isTimes(x.reminders)) &&
     (x.plan === undefined || (list(x.plan, d => MEALS.every(m => isStr(d[m])) && isEdits(d.edits)) && x.plan.length === 7));

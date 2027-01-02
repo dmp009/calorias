@@ -6,7 +6,8 @@ import { parseNum, localDate, target, totals, trend, advice, validState, load, s
   searchFoods, fromOFF, parseClaude, CLAUDE_PROMPT, geminiBody, parseGemini, geminiError, withFallback, GEMINI_MODELS, geminiReason, VERSION, pickItem, hasMilk, forecast, addDays,
   mealBudget, scaleIdea, pickIdeas, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
   labelNames, withLabels, planMeal, editPlan, geminiClassicBody, emptyState, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat,
-  allFoods, makeFood, oddFood, labelBody, labelClassicBody, parseLabel } from './core.js';
+  allFoods, makeFood, oddFood, labelBody, labelClassicBody, parseLabel,
+  recentItems, lastMeal, MEASURES, measureTrend } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
 
@@ -702,4 +703,44 @@ test('alimentos propios: estado y búsqueda', () => {
 
 test('labelNames incluye los propios aunque se llamen «crudo»', () => {
   assert.deepEqual(labelNames([{ id: 'a', name: 'Jamón crudo', label: true }, { name: 'Pollo, peso crudo', label: true }]), ['Jamón crudo']);
+});
+
+const entry = (date, name, meal = 'cena', grams = 100) => ({ id: `${date}${name}${grams}`, date, meal, name, grams, kcal100: 100, protein100: 10 });
+
+test('recientes: orden, límite, nombres repetidos y fechas', () => {
+  const entries = [entry('2026-12-20', 'Plátano'), entry('2026-12-30', 'Arroz'), entry('2026-12-25', 'platano', 'snack', 80),
+    entry('2027-01-03', 'Futuro'), entry('2026-11-03', 'Viejo'), entry('2026-11-04', 'Justo'), entry('2026-12-30', 'ARROZ', 'almuerzo', 150)];
+  const got = recentItems(entries, '2027-01-02');
+  assert.deepEqual(got.map(i => [i.name, i.grams]), [['ARROZ', 150], ['platano', 80], ['Justo', 100]]);
+  assert.deepEqual(got[0], pickItem(entries.at(-1)));
+  assert.equal(recentItems(entries, '2027-01-02', 2).length, 2);
+  assert.equal(recentItems(Array.from({ length: 12 }, (_, i) => entry('2027-01-01', `a${i}`)), '2027-01-02').length, 8);
+});
+
+test('última comida: ayer, hace 5 y hace 15 días, sin mezclar comidas', () => {
+  const date = '2027-01-02';
+  const at = n => [entry(addDays(date, -n), 'Arroz'), entry(addDays(date, -n), 'Pollo')];
+  assert.deepEqual(lastMeal([...at(5), ...at(1), entry(date, 'Hoy')], 'cena', date), { date: '2027-01-01', items: at(1).map(pickItem) });
+  assert.equal(lastMeal(at(5), 'cena', date).date, '2026-12-28');
+  assert.equal(lastMeal(at(14), 'cena', date).date, '2026-12-19');
+  assert.equal(lastMeal(at(15), 'cena', date), null);
+  assert.equal(lastMeal(at(1), 'desayuno', date), null);
+});
+
+test('medidas: estado viejo, dañado y tendencia', () => {
+  assert.deepEqual(MEASURES, { cintura: [40, 200], cadera: [50, 200], brazo: [15, 70] });
+  const old = emptyState();
+  assert.ok(validState(old) && validState({ ...old, measures: [] }) && validState({ ...old, measures: [{ date: '2027-01-02', brazo: 30.5 }] }));
+  for (const measures of [null, {}, [null], [{ date: '2027-02-30', cintura: 80 }], [{ date: '2027-01-02' }], [{ date: '2027-01-02', cintura: '80' }],
+    [{ date: '2027-01-02', cintura: 80, cadera: 0 }], [{ date: '2027-01-02', brazo: -1 }], [{ date: '2027-01-02', cintura: NaN }]]) {
+    assert.ok(!validState({ ...old, measures }), JSON.stringify(measures));
+  }
+  const today = '2027-01-02';
+  assert.equal(measureTrend([], 'cintura', today), null);
+  assert.equal(measureTrend(undefined, 'cintura', today), null);
+  assert.equal(measureTrend([{ date: today, cintura: 88 }], 'cintura', today), null);
+  const measures = [{ date: today, cintura: 88 }, { date: '2026-11-28', cintura: 90 }, { date: '2026-12-10', brazo: 30 },
+    { date: '2026-12-15', cintura: 89 }, { date: addDays(today, -90), cintura: 100 }, { date: addDays(today, 1), cintura: 50 }];
+  assert.deepEqual(measureTrend(measures, 'cintura', today), { first: 90, last: 88, diff: -2, days: 35 });
+  assert.equal(measureTrend(measures, 'brazo', today), null);
 });

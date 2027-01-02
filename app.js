@@ -4,6 +4,7 @@ import {
   pickItem, hasMilk, forecast, mealBudget, pickIdeas, coverFor, monthDays, planWeek, planIdea, swapMeal, shoppingList, pendingMeals,
   labelNames, withLabels, planMeal, editPlan, matchFoods, chatPrompt, chatBody, chatClassicBody, parseChat,
   plain, allFoods, makeFood, oddFood, labelBody, labelClassicBody, parseLabel,
+  recentItems, lastMeal, MEASURES, measureTrend,
 } from './core.js';
 import { FOODS } from './foods.js';
 import { IDEAS, SHOP } from './ideas.js';
@@ -562,8 +563,22 @@ function removeEntries(list, message, changes = {}) {
 function viewAdd() {
   const meal = mealSelect(addMeal ?? defaultMeal());
   meal.addEventListener('change', () => { addMeal = meal.value; });
-  const body = h('div');
-  const add = item => addEntries([item], meal.value);
+  const body = h('div'), repeat = h('div');
+  const add = item => {
+    const added = addEntries([item], meal.value);
+    drawRepeat();
+    return added;
+  };
+  const drawRepeat = () => {
+    const date = day(), key = meal.value;
+    const last = !state.entries.some(e => e.date === date && e.meal === key) && lastMeal(state.entries, key, date);
+    if (!last) return repeat.replaceChildren();
+    const when = date === localDate() && last.date === addDays(date, -1) ? 'de ayer'
+      : `del ${new Intl.DateTimeFormat('es', daysBetween(last.date, date) < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' }).format(new Date(`${last.date}T12:00`))}`;
+    repeat.replaceChildren(card(h('p', { class: 'muted' }, `${mealTitle(last.items)} · ${fmt(totals(last.items).kcal)} kcal`),
+      button(`Repetir ${TO_MEAL[key]} ${when}`, () => repeatMeal(last.items, key), { class: 'primary' })));
+  };
+  meal.addEventListener('change', drawRepeat);
   const modes = {
     foto: ['Foto', () => addPhoto(body, meal)],
     buscar: ['Buscar', () => addSearch(body, add, undefined, true)],
@@ -579,15 +594,26 @@ function viewAdd() {
   };
   view.append(h('h1', {}, 'Añadir'),
     h('p', { class: 'muted' }, `Se añadirá a: ${dateLabel(day())}`),
-    field('Momento del día', meal), tabs, h('p'), body);
+    field('Momento del día', meal), repeat, tabs, h('p'), body);
+  drawRepeat();
   open(addMode);
 }
 
-function foodPanel(food, onAdd) {
+function repeatMeal(items, meal) {
+  const before = new Set(state.entries.map(e => e.id));
+  if (!addEntries(items, meal)) return;
+  const added = new Set(state.entries.filter(e => !before.has(e.id)).map(e => e.id));
+  show('hoy');
+  toast(`Añadido a ${MEAL_NAMES[meal].toLowerCase()} (${dateLabel(day()).toLowerCase()}).`, { label: 'Deshacer',
+    run: () => removeEntries(state.entries.filter(e => added.has(e.id)), 'Comida quitada.') });
+}
+
+function foodPanel(food, onAdd, start) {
   const unit = h('select', {}, h('option', { value: '1' }, 'Gramos'),
     food.portions.map(p => h('option', { value: String(p.grams) }, `${p.label} (${nf1.format(p.grams)} g)`)));
   const amount = numberInput(food.portions.length ? '1' : '100');
   if (food.portions.length) unit.selectedIndex = 1;
+  if (start) { unit.selectedIndex = 0; amount.value = dec(start); }
   const preview = h('p', { 'aria-live': 'polite' });
   const grams = () => (parseNum(amount.value) ?? 0) * (unit.selectedIndex ? Number(unit.value) : 1);
   const update = () => {
@@ -633,9 +659,12 @@ function addSearch(body, onAdd, onChoose, manage) {
     toast('Alimento borrado.', { label: 'Deshacer', run: () => { if (commit(s => s.foods.splice(index, 0, food))) show(current); } });
   };
   const newFood = typed => button('Nuevo alimento', () => edit(undefined, typed));
-  const pick = onChoose ?? (food => {
+  const pick = onChoose ?? ((food, start) => {
     panel.hidden = false;
-    const amount = foodPanel(food, onAdd);
+    const amount = foodPanel(food, item => {
+      onAdd(item);
+      drawRecent();
+    }, start);
     panel.replaceChildren(amount);
     if (manage && food.id) {
       amount.querySelector('h2').setAttribute('tabindex', '-1');
@@ -653,6 +682,17 @@ function addSearch(body, onAdd, onChoose, manage) {
     ul.replaceChildren(...lis);
   };
 
+  const recent = h('div');
+  const drawRecent = () => {
+    const used = recentItems(state.entries, day());
+    recent.replaceChildren(used.length ? card(h('h2', {}, 'Recientes'), h('ul', {}, used.map(r => h('li', {}, button([h('span', {}, r.name),
+      h('span', { class: 'muted' }, `${dec(r.grams)} g · ${fmt(itemKcal(r))} kcal`)], () => {
+      // Lo que sigue en la lista trae sus porciones y cifras de ahora.
+      pick(foods().find(f => plain(f.name) === plain(r.name)) ?? { ...r, portions: [] }, r.grams);
+    }, { class: 'item' }))))) : '');
+  };
+  drawRecent();
+
   let mine = '';
   if (manage) {
     const ul = h('ul');
@@ -662,6 +702,7 @@ function addSearch(body, onAdd, onChoose, manage) {
 
   q.addEventListener('input', () => {
     const found = searchFoods(foods(), q.value);
+    recent.hidden = !!q.value.trim();
     if (mine) mine.hidden = !!q.value.trim();
     panel.hidden = true;
     packed.replaceChildren();
@@ -693,7 +734,7 @@ function addSearch(body, onAdd, onChoose, manage) {
   };
 
   body.append(form(searchPacked, field('Alimento', q), h('button', { type: 'submit' }, 'Buscar envasados')),
-    h('p'), panel, mine, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL), USDA FoodData Central y etiquetas de productos.'));
+    h('p'), panel, recent, mine, local, packed, h('p', { class: 'muted' }, 'Datos de Open Food Facts (ODbL), USDA FoodData Central y etiquetas de productos.'));
   return pick;
 }
 
@@ -1031,7 +1072,7 @@ function addPhoto(body, meal) {
       if (!date) return;
       result.replaceChildren();
       paste.value = '';
-      if (!file) return;
+      if (!file) return meal.dispatchEvent(new Event('change'));   // la comida ya no está vacía: quita «Repetir»
       const key = `${date}|${meal.value}`;
       show('hoy');
       storePhoto(key, file, { replace: false }).then(
@@ -1395,31 +1436,32 @@ function savedMeals(body) {
 
 /* ---------- Progreso ---------- */
 
-function weightChart(points, today) {
-  const kgs = points.map(p => p.kg);
-  const min = Math.min(...kgs) - 0.5, max = Math.max(...kgs) + 0.5;
-  const x = d => 40 + (29 - daysBetween(d, today)) * (290 / 29);
-  const y = kg => 10 + (max - kg) / (max - min) * 120;
-  const line = points.map(p => `${x(p.date)},${y(p.kg)}`).join(' ');
-  const svg = svgEl('svg', { class: 'chart', viewBox: '0 0 340 160', role: 'slider', tabindex: '0', 'aria-label': 'Peso de los últimos 30 días',
+// `points`: { date, value }, por fecha.
+function lineChart(points, today, unit, days, label) {
+  const values = points.map(p => p.value);
+  const min = Math.min(...values) - 0.5, max = Math.max(...values) + 0.5;
+  const x = d => 40 + (days - 1 - daysBetween(d, today)) * (290 / (days - 1));
+  const y = v => 10 + (max - v) / (max - min) * 120;
+  const line = points.map(p => `${x(p.date)},${y(p.value)}`).join(' ');
+  const svg = svgEl('svg', { class: 'chart', viewBox: '0 0 340 160', role: 'slider', tabindex: '0', 'aria-label': label,
     'aria-valuemin': 1, 'aria-valuemax': points.length });
   const rule = svgEl('line', { y1: 4, y2: 134 }), dot = svgEl('circle', { r: 7, class: 'now' });
-  const gradient = svgEl('linearGradient', { id: 'area', x1: 0, y1: 0, x2: 0, y2: 1 });
+  const gradient = svgEl('linearGradient', { id: `area-${unit}`, x1: 0, y1: 0, x2: 0, y2: 1 });
   gradient.append(svgEl('stop', { 'stop-color': '#f0b08c', 'stop-opacity': '.4' }), svgEl('stop', { offset: 1, 'stop-color': '#f0b08c', 'stop-opacity': 0 }));
   svg.append(gradient,
     svgEl('text', { x: 0, y: 14 }, nf1.format(max)), svgEl('text', { x: 0, y: 134 }, nf1.format(min)),
-    svgEl('text', { x: 40, y: 156 }, 'Hace 30 días'), svgEl('text', { x: 330, y: 156, 'text-anchor': 'end' }, 'Hoy'),
-    svgEl('polygon', { fill: 'url(#area)', points: `${x(points[0].date)},140 ${line} ${x(points.at(-1).date)},140` }),
+    svgEl('text', { x: 40, y: 156 }, `Hace ${days} días`), svgEl('text', { x: 330, y: 156, 'text-anchor': 'end' }, 'Hoy'),
+    svgEl('polygon', { fill: `url(#area-${unit})`, points: `${x(points[0].date)},140 ${line} ${x(points.at(-1).date)},140` }),
     svgEl('polyline', { points: line }),
-    ...points.map(p => svgEl('circle', { cx: x(p.date), cy: y(p.kg), r: 3 })), rule, dot);
+    ...points.map(p => svgEl('circle', { cx: x(p.date), cy: y(p.value), r: 3 })), rule, dot);
   const readout = h('p', { class: 'readout' });
   let at;
   const pick = i => {
     at = Math.max(0, Math.min(points.length - 1, i));
-    const p = points[at], diff = p.kg - kgs[0];
+    const p = points[at], diff = p.value - values[0];
     rule.setAttribute('x1', x(p.date)); rule.setAttribute('x2', x(p.date));
-    dot.setAttribute('cx', x(p.date)); dot.setAttribute('cy', y(p.kg));
-    const text = `${dateLabel(p.date)}: ${nf1.format(p.kg)} kg (${diff > 0 ? '+' : ''}${nf1.format(diff)} kg desde el primero)`;
+    dot.setAttribute('cx', x(p.date)); dot.setAttribute('cy', y(p.value));
+    const text = `${dateLabel(p.date)}: ${nf1.format(p.value)} ${unit} (${diff > 0 ? '+' : ''}${nf1.format(diff)} ${unit} desde el primero)`;
     readout.textContent = text;
     svg.setAttribute('aria-valuenow', at + 1);
     svg.setAttribute('aria-valuetext', text);
@@ -1504,7 +1546,7 @@ function viewProgress() {
   progressDays();
 
   view.append(card(h('h2', {}, 'Peso'), h('p', { class: 'muted' }, `Último registro: ${nf1.format(weights.at(-1).kg)} kg`),
-    recent.length ? weightChart(recent, today) : h('p', {}, 'Sin registros en los últimos 30 días.')));
+    recent.length ? lineChart(recent.map(w => ({ date: w.date, value: w.kg })), today, 'kg', 30, 'Peso de los últimos 30 días') : h('p', {}, 'Sin registros en los últimos 30 días.')));
 
   view.append(card(form(() => {
     const kg = parseNum(input.value);
@@ -1515,6 +1557,8 @@ function viewProgress() {
       toast('Peso guardado.');
     }
   }, field('Peso de hoy (kg)', input), h('button', { type: 'submit', class: 'primary' }, 'Registrar peso'))));
+
+  view.append(measuresCard(trend(state.weights, today), today));
 
   const week = state.entries.filter(e => e.date >= addDays(today, -6) && e.date <= today);
   const days = new Set(week.map(e => e.date)).size;
@@ -1540,6 +1584,69 @@ function viewProgress() {
         toast('Objetivo actualizado.');
       }
     }, { class: 'primary' })));
+}
+
+function measuresCard(weightTrend, today) {
+  const rows = [...state.measures ?? []].sort((a, b) => a.date.localeCompare(b.date));
+  const inputs = { cintura: numberInput(), cadera: numberInput(), brazo: numberInput() };
+  const label = key => key[0].toUpperCase() + key.slice(1);
+  const input = key => field(`${label(key)} (cm)`, inputs[key]);
+
+  const save = () => {
+    const values = {};
+    for (const [key, [min, max]] of Object.entries(MEASURES)) {
+      const text = inputs[key].value.trim();
+      if (!text) continue;
+      const cm = parseNum(text);
+      if (cm === null || cm < min || cm > max) return toast(`${label(key)}: escribe entre ${min} y ${max} cm.`);
+      values[key] = cm;
+    }
+    const date = localDate();
+    const old = state.measures?.find(m => m.date === date);
+    // La cintura es obligatoria, salvo al corregir otra medida de un día que ya la tiene.
+    if (values.cintura === undefined && old?.cintura === undefined) return toast('Escribe la medida de la cintura.');
+    if (!Object.keys(values).length) return toast('Escribe al menos una medida.');
+    if (commit(s => { s.measures = [...(s.measures ?? []).filter(m => m.date !== date), { ...old, date, ...values }]; })) {
+      show('progreso');
+      toast('Medidas guardadas.');
+    }
+  };
+
+  const lines = Object.keys(MEASURES).flatMap(key => {
+    const last = rows.findLast(m => m[key] !== undefined);
+    if (!last) return [];
+    const t = measureTrend(rows, key, today);
+    let change = '';
+    if (t) {
+      const span = t.days < 14 ? `${t.days} ${t.days === 1 ? 'día' : 'días'}` : `${Math.round(t.days / 7)} semanas`;
+      const diff = Math.round(t.diff * 10) / 10;
+      change = diff ? `, ${nf1.format(Math.abs(diff))} cm ${diff < 0 ? 'menos' : 'más'} en ${span}` : `, sin cambios en ${span}`;
+    }
+    return h('p', {}, `${label(key)}: ${nf1.format(last[key])} cm${change}`);
+  });
+
+  const points = rows.filter(m => m.cintura !== undefined && m.date >= addDays(today, -89) && m.date <= today)
+    .map(m => ({ date: m.date, value: m.cintura }));
+  const waist = measureTrend(rows, 'cintura', today);
+
+  const removeLast = () => {
+    const last = rows.at(-1);
+    const index = state.measures.findIndex(m => m.date === last.date);
+    const removed = state.measures[index];
+    if (!commit(s => s.measures.splice(index, 1))) return;
+    show('progreso');
+    toast('Medida borrada.', { label: 'Deshacer', run: () => { if (commit(s => s.measures.splice(index, 0, removed))) show(current); } });
+  };
+
+  return card(h('h2', {}, 'Medidas'),
+    h('p', { class: 'muted' }, 'Mide la cintura a la altura del ombligo, por la mañana y sin apretar. Basta una vez por semana.'),
+    form(save, input('cintura'), h('details', {}, h('summary', {}, 'Añadir cadera y brazo (opcional)'), input('cadera'), input('brazo')),
+      h('p'), h('button', { type: 'submit', class: 'primary' }, 'Guardar medidas')),
+    lines.length ? h('p') : null, lines,
+    waist?.diff < 0 && weightTrend && Math.abs(weightTrend.pctPerWeek) <= 0.25
+      ? h('p', {}, 'Tu cintura baja aunque el peso se mantenga: puede ser buena señal.') : null,
+    points.length ? lineChart(points, today, 'cm', 90, 'Cintura de los últimos 90 días') : null,
+    rows.length ? [h('p'), button('Borrar última medida', removeLast)] : null);
 }
 
 function goalCard(goalKg, t, today) {
@@ -1754,7 +1861,7 @@ function importControl() {
     try { data = JSON.parse(await file.text()); } catch { data = null; }
     if (!validState(data)) return toast('Ese archivo no es una copia válida. No se ha cambiado nada.');
     const now = state ? `tus ${state.entries.length} registros de comida y ${state.weights.length} pesos actuales` : 'los datos dañados';
-    if (!confirm(`Se sustituirán ${now} por ${data.entries.length} registros y ${data.weights.length} pesos de la copia.${state.foods?.length ? ` También «Mis alimentos»: tienes ${state.foods.length} y la copia trae ${data.foods?.length ?? 0}.` : ''} ¿Continuar?`)) return;
+    if (!confirm(`Se sustituirán ${now} por ${data.entries.length} registros y ${data.weights.length} pesos de la copia.${state?.foods?.length ? ` También «Mis alimentos»: tienes ${state.foods.length} y la copia trae ${data.foods?.length ?? 0}.` : ''}${state?.measures?.length || data.measures?.length ? ` Y las medidas: tienes ${state?.measures?.length ?? 0} y la copia trae ${data.measures?.length ?? 0}.` : ''} ¿Continuar?`)) return;
     if (!save(localStorage, data)) return toast('No se pudo guardar la copia. No se ha cambiado nada.');
     state = data;
     show('hoy');
